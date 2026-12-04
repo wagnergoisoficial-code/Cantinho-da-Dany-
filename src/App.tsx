@@ -1046,14 +1046,14 @@ export default function App() {
     setParseLeadSummary(null);
     setParseSourceBadge(null);
 
-    // 1. Leitura local instantânea no navegador (sem chamar Gemini)
+    // 1. Leitura local instantânea no navegador (sem chamar a IA)
     const localResult = parseLeadLocally(leadPasteText);
     if (localResult.matchedFieldsCount >= 3) {
       applyParsedLeadPayload(localResult.payload, 'Lido em 0,1 s');
       return;
     }
 
-    // 2. Fallback para Gemini Flash-Lite (sem thinking) apenas para texto livre (< 3 campos locais)
+    // 2. Fallback para o Claude apenas para texto livre (< 3 campos locais)
     setIsParsingLead(true);
     try {
       const response = await apiFetch('/api/parse-lead', {

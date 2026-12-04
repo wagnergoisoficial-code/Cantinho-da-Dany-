@@ -4,7 +4,16 @@ import type { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import type { BetaContentBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import {
+  AI_NOT_CONFIGURED_MESSAGE,
+  askClaude,
+  askClaudeJson,
+  claudeErrorToHttp,
+  getResponseText,
+  isClaudeBadRequest,
+  isClaudeConfigured,
+} from './server/claude.ts';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
@@ -147,29 +156,6 @@ interface PhotoPayload {
   data: string;
 }
 
-const PRIMARY_GEMINI_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
-const RETRY_DELAYS_MS = [1200, 2500];
-const AI_BUSY_MESSAGE =
-  'A IA está ocupada agora. Tente de novo em 1 minuto ou preencha os campos manualmente.';
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function getHttpStatusFromError(err: unknown): number | null {
-  if (!err || typeof err !== 'object') return null;
-  const e = err as Record<string, unknown>;
-  if (typeof e.status === 'number') return e.status;
-  if (typeof e.code === 'number') return e.code;
-  if (e.error && typeof e.error === 'object') {
-    const nested = e.error as Record<string, unknown>;
-    if (typeof nested.code === 'number') return nested.code;
-    if (typeof nested.status === 'number') return nested.status;
-  }
-  return null;
-}
-
 function getErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === 'string') return err;
@@ -180,147 +166,11 @@ function getErrorMessage(err: unknown): string {
   }
 }
 
-function isRetryableGeminiBusyError(err: unknown): boolean {
-  const status = getHttpStatusFromError(err);
-  if (status === 503 || status === 429 || status === 500 || status === 502 || status === 504) {
-    return true;
-  }
-
-  const message = getErrorMessage(err);
-  return /\b(503|429|500|502|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|INTERNAL|DEADLINE_EXCEEDED|high demand|overloaded|Too Many Requests|fetch failed|ECONNRESET|ETIMEDOUT/i.test(
-    message
-  );
-}
-
-function isModelUnavailableError(err: unknown): boolean {
-  const status = getHttpStatusFromError(err);
-  if (status === 404) return true;
-  const message = getErrorMessage(err);
-  return /\b404\b|NOT_FOUND|not found|not supported/i.test(message);
-}
-
-function isAuthError(err: unknown): boolean {
-  const status = getHttpStatusFromError(err);
-  if (status === 401 || status === 403) return true;
-  const message = getErrorMessage(err);
-  return /API_KEY_INVALID|PERMISSION_DENIED|UNAUTHENTICATED/i.test(message);
-}
-
-function parseJsonSafely<T>(rawText: string): T {
-  const cleaned = rawText
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  try {
-    return JSON.parse(cleaned) as T;
-  } catch {
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
-    }
-    throw new Error('Formato de resposta inválido recebido da IA.');
-  }
-}
-
-class GeminiBusyError extends Error {
-  constructor() {
-    super(AI_BUSY_MESSAGE);
-    this.name = 'GeminiBusyError';
-  }
-}
-
-function adaptParamsForModel(
-  model: string,
-  params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
-): Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'> {
-  const thinkingLevel = params.config?.thinkingConfig?.thinkingLevel;
-  // gemini-4-hydrogen não suporta ThinkingLevel.MINIMAL (retorna 400 INVALID_ARGUMENT)
-  if (
-    model === PRIMARY_GEMINI_MODEL &&
-    thinkingLevel === ThinkingLevel.MINIMAL &&
-    params.config
-  ) {
-    const { thinkingConfig: _removed, ...restConfig } = params.config;
-    return {
-      ...params,
-      config: restConfig,
-    };
-  }
-  return params;
-}
-
-async function generateWithRetryAndFallback(
-  ai: GoogleGenAI,
-  params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
-  models: { primary: string; fallback: string } = {
-    primary: PRIMARY_GEMINI_MODEL,
-    fallback: FALLBACK_GEMINI_MODEL,
-  }
-) {
-  let sawBusyError = false;
-  let lastPrimaryError: unknown = null;
-  const primaryParams = adaptParamsForModel(models.primary, params);
-
-  // Tentativa inicial + retentativas no modelo principal
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
-    try {
-      return await ai.models.generateContent({
-        model: models.primary,
-        ...primaryParams,
-      });
-    } catch (err) {
-      lastPrimaryError = err;
-      if (isAuthError(err)) {
-        throw err;
-      }
-      if (isModelUnavailableError(err)) {
-        console.warn(
-          `Modelo principal indisponível (${models.primary}). Alternando para modelo reserva: ${models.fallback}`
-        );
-        break;
-      }
-      if (!isRetryableGeminiBusyError(err)) {
-        console.warn(
-          `Erro no modelo principal (${models.primary}), tentando reserva (${models.fallback}):`,
-          getErrorMessage(err)
-        );
-        break;
-      }
-      sawBusyError = true;
-      if (attempt < RETRY_DELAYS_MS.length) {
-        const delayMs = RETRY_DELAYS_MS[attempt];
-        console.warn(
-          `Gemini ocupado/indisponível (${models.primary}, tentativa ${attempt + 1}). Aguardando ${delayMs / 1000}s...`
-        );
-        await sleep(delayMs);
-      }
-    }
-  }
-
-  // Reserva: tenta uma vez com modelo reserva (adaptando thinkingConfig se necessário)
-  const fallbackParams = adaptParamsForModel(models.fallback, params);
-  try {
-    console.warn(`Tentando modelo reserva: ${models.fallback}`);
-    return await ai.models.generateContent({
-      model: models.fallback,
-      ...fallbackParams,
-    });
-  } catch (fallbackErr) {
-    if (sawBusyError || isRetryableGeminiBusyError(fallbackErr)) {
-      throw new GeminiBusyError();
-    }
-    throw fallbackErr ?? lastPrimaryError;
-  }
-}
-
 const SUPPORTED_IMAGE_MIMES = new Set([
   'image/jpeg',
   'image/png',
   'image/webp',
   'image/gif',
-  'image/heic',
-  'image/heif',
 ]);
 
 function normalizeImagePart(photo: PhotoPayload) {
@@ -351,23 +201,19 @@ function normalizeImagePart(photo: PhotoPayload) {
     return null;
   }
 
-  return {
-    inlineData: {
-      mimeType,
+  const block: BetaContentBlockParam = {
+    type: 'image',
+    source: {
+      type: 'base64',
+      media_type: mimeType as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif',
       data: cleanBase64,
     },
   };
+  return block;
 }
 
 app.post('/api/analyze-photos', requireApiAuth, async (req, res) => {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({
-        error: 'Chave GEMINI_API_KEY não configurada no servidor.',
-      });
-    }
-
     const { photos, serviceType, houseLabel } = req.body as {
       photos?: PhotoPayload[];
       serviceType?: string;
@@ -392,15 +238,6 @@ app.post('/api/analyze-photos', requireApiAuth, async (req, res) => {
       });
     }
 
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
     const promptText = [
       'Você é uma especialista técnica em limpeza residencial avaliando fotos enviadas por uma cliente.',
       `Contexto informado: tipo de serviço "${serviceType || 'não informado'}", imóvel "${houseLabel || 'não informado'}".`,
@@ -416,63 +253,44 @@ app.post('/api/analyze-photos', requireApiAuth, async (req, res) => {
       '5. Em "confianca", dê um número inteiro de 0 a 100 representando sua confiança na avaliação considerando nitidez, iluminação e cobertura dos cômodos (se houver apenas 1 foto, fotos parciais, escuras ou faltarem cozinha/banheiro, atribua confiança menor que 60).',
     ].join('\n');
 
-    const response = await generateWithRetryAndFallback(
-      ai,
-      {
-        contents: {
-          parts: [...imageParts, { text: promptText }],
-        },
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction:
-            'Responda apenas em JSON válido no idioma português do Brasil. Nunca sugira ou mencione preços.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              estado: {
-                type: Type.STRING,
-                enum: ['padrao', 'moderado', 'pesado'],
-                description: 'Classificação técnica do estado de limpeza.',
-              },
-              justificativa: {
-                type: Type.STRING,
-                description: 'Explicação objetiva do estado visual identificado.',
-              },
-              alertas: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: 'Lista de alertas operacionais para a equipe.',
-              },
-              confianca: {
-                type: Type.INTEGER,
-                description:
-                  'Nível de confiança de 0 a 100 baseado na qualidade e cobertura das fotos.',
-              },
-            },
-            required: ['estado', 'justificativa', 'alertas', 'confianca'],
-          },
-        },
-      },
-      {
-        primary: FALLBACK_GEMINI_MODEL,
-        fallback: PRIMARY_GEMINI_MODEL,
-      }
-    );
-
-    const rawText = (response.text ?? '').trim();
-    if (!rawText) {
-      return res.status(502).json({
-        error: 'A IA não retornou avaliação para estas fotos. Tente novamente.',
-      });
-    }
-
-    const parsed = parseJsonSafely<{
+    const parsed = await askClaudeJson<{
       estado: 'padrao' | 'moderado' | 'pesado';
       justificativa: string;
       alertas: string[];
       confianca: number;
-    }>(rawText);
+    }>({
+      system:
+        'Responda apenas em JSON válido no idioma português do Brasil. Nunca sugira ou mencione preços.',
+      content: [...imageParts, { type: 'text', text: promptText }],
+      effort: 'low',
+      maxTokens: 4000,
+      jsonSchema: {
+        type: 'object',
+        properties: {
+          estado: {
+            type: 'string',
+            enum: ['padrao', 'moderado', 'pesado'],
+            description: 'Classificação técnica do estado de limpeza.',
+          },
+          justificativa: {
+            type: 'string',
+            description: 'Explicação objetiva do estado visual identificado.',
+          },
+          alertas: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Lista de alertas operacionais para a equipe.',
+          },
+          confianca: {
+            type: 'integer',
+            description:
+              'Nível de confiança de 0 a 100 baseado na qualidade e cobertura das fotos.',
+          },
+        },
+        required: ['estado', 'justificativa', 'alertas', 'confianca'],
+        additionalProperties: false,
+      },
+    });
 
     const validEstado =
       parsed.estado === 'padrao' ||
@@ -497,17 +315,11 @@ app.post('/api/analyze-photos', requireApiAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('Erro na análise de fotos:', err);
-    if (err instanceof GeminiBusyError || isRetryableGeminiBusyError(err)) {
-      return res.status(503).json({ error: AI_BUSY_MESSAGE });
+    const claudeErr = claudeErrorToHttp(err);
+    if (claudeErr) {
+      return res.status(claudeErr.status).json(claudeErr);
     }
-    if (isAuthError(err)) {
-      return res.status(403).json({
-        error:
-          'Chave da IA sem permissão ou inválida. Verifique GEMINI_API_KEY nas configurações.',
-      });
-    }
-    const rawMsg = getErrorMessage(err);
-    if (/INVALID_ARGUMENT|Unable to process input image|image/i.test(rawMsg)) {
+    if (isClaudeBadRequest(err) && /image/i.test(getErrorMessage(err))) {
       return res.status(400).json({
         error:
           'Não foi possível processar uma das imagens enviadas. Tente enviar em formato JPG ou PNG.',
@@ -521,28 +333,12 @@ app.post('/api/analyze-photos', requireApiAuth, async (req, res) => {
 
 app.post('/api/parse-lead', requireApiAuth, async (req, res) => {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({
-        error: 'Chave GEMINI_API_KEY não configurada no servidor.',
-      });
-    }
-
     const { text } = req.body as { text?: string };
     if (!text || !text.trim()) {
       return res.status(400).json({
         error: 'Cole a mensagem do lead antes de preencher automaticamente.',
       });
     }
-
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
 
     const promptText = [
       'Extraia os dados do lead para limpeza residencial (CT, EUA). Não invente dados nem preços.',
@@ -551,80 +347,63 @@ app.post('/api/parse-lead', requireApiAuth, async (req, res) => {
       text.trim(),
     ].join('\n');
 
-    const response = await generateWithRetryAndFallback(
-      ai,
-      {
-        contents: promptText,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          systemInstruction:
-            'Retorne apenas JSON válido no schema. Nunca sugira preços.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            nome: { type: Type.STRING },
-            telefone: { type: Type.STRING },
-            email: { type: Type.STRING },
-            zip_code: { type: Type.STRING },
-            cidade: { type: Type.STRING },
-            data_desejada: { type: Type.STRING },
-            melhor_contato: { type: Type.STRING },
-            quartos: { type: Type.INTEGER, nullable: true },
-            banheiros: { type: Type.INTEGER, nullable: true },
-            frequencia: {
-              type: Type.STRING,
-              enum: ['semanal', 'quinzenal', 'mensal', 'unica', 'nao_informado'],
-            },
-            tipo: {
-              type: Type.STRING,
-              enum: [
-                'recorrente',
-                'deep_clean',
-                'move_in_out',
-                'visita_avulsa',
-                'nao_informado',
-              ],
-            },
-            promocao: { type: Type.BOOLEAN },
-            promocao_percentual: { type: Type.NUMBER, nullable: true },
-            promocao_nome: { type: Type.STRING },
-            observacoes: { type: Type.STRING },
+    const parsed = await askClaudeJson<Record<string, unknown>>({
+      system: 'Retorne apenas JSON válido no schema. Nunca sugira preços.',
+      content: promptText,
+      effort: 'low',
+      maxTokens: 4000,
+      jsonSchema: {
+        type: 'object',
+        properties: {
+          nome: { type: 'string' },
+          telefone: { type: 'string' },
+          email: { type: 'string' },
+          zip_code: { type: 'string' },
+          cidade: { type: 'string' },
+          data_desejada: { type: 'string' },
+          melhor_contato: { type: 'string' },
+          quartos: { type: ['integer', 'null'] },
+          banheiros: { type: ['integer', 'null'] },
+          frequencia: {
+            type: 'string',
+            enum: ['semanal', 'quinzenal', 'mensal', 'unica', 'nao_informado'],
           },
-          required: [
-            'nome',
-            'telefone',
-            'email',
-            'zip_code',
-            'cidade',
-            'data_desejada',
-            'melhor_contato',
-            'quartos',
-            'banheiros',
-            'frequencia',
-            'tipo',
-            'promocao',
-            'promocao_percentual',
-            'promocao_nome',
-            'observacoes',
-          ],
+          tipo: {
+            type: 'string',
+            enum: [
+              'recorrente',
+              'deep_clean',
+              'move_in_out',
+              'visita_avulsa',
+              'nao_informado',
+            ],
           },
+          promocao: { type: 'boolean' },
+          promocao_percentual: { type: ['number', 'null'] },
+          promocao_nome: { type: 'string' },
+          observacoes: { type: 'string' },
         },
+        required: [
+          'nome',
+          'telefone',
+          'email',
+          'zip_code',
+          'cidade',
+          'data_desejada',
+          'melhor_contato',
+          'quartos',
+          'banheiros',
+          'frequencia',
+          'tipo',
+          'promocao',
+          'promocao_percentual',
+          'promocao_nome',
+          'observacoes',
+        ],
+        additionalProperties: false,
       },
-      {
-        primary: FALLBACK_GEMINI_MODEL,
-        fallback: PRIMARY_GEMINI_MODEL,
-      }
-    );
+    });
 
-    const rawText = (response.text ?? '').trim();
-    if (!rawText) {
-      return res.status(502).json({
-        error: 'Resposta vazia ao interpretar a mensagem. Tente novamente.',
-      });
-    }
-
-    const parsed = parseJsonSafely<Record<string, unknown>>(rawText);
     const cleanOptionalText = (val: unknown): string => {
       if (typeof val !== 'string') return '';
       const trimmed = val.trim();
@@ -648,14 +427,9 @@ app.post('/api/parse-lead', requireApiAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('Erro ao interpretar mensagem do lead:', err);
-    if (err instanceof GeminiBusyError || isRetryableGeminiBusyError(err)) {
-      return res.status(503).json({ error: AI_BUSY_MESSAGE });
-    }
-    if (isAuthError(err)) {
-      return res.status(403).json({
-        error:
-          'Chave da IA sem permissão ou inválida. Verifique GEMINI_API_KEY nas configurações.',
-      });
+    const claudeErr = claudeErrorToHttp(err);
+    if (claudeErr) {
+      return res.status(claudeErr.status).json(claudeErr);
     }
     return res.status(500).json({
       error: 'Erro interno ao interpretar a mensagem do lead com a IA.',
@@ -1187,13 +961,6 @@ function resolvePricingContextForPrompt(body: NegotiationMessageRequestBody) {
 
 app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) => {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({
-        error: 'Chave GEMINI_API_KEY não configurada no servidor.',
-      });
-    }
-
     const body = (req.body || {}) as NegotiationMessageRequestBody;
     const clientName = typeof body.clientName === 'string' ? body.clientName.trim().slice(0, 120) : '';
     const firstName = clientName.split(/\s+/)[0] || '';
@@ -1312,51 +1079,32 @@ app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) =
         : 'REGRA DE PREÇO: Só cite preço se for primeiro envio ou se houver concessão ativa com valor exato e data limite (mantendo preço inicial separado do preço recorrente por visita).',
     ].join('\n');
 
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
-    const response = await generateWithRetryAndFallback(ai, {
-      contents: promptText,
-      config: {
-        systemInstruction:
-          'Você escreve mensagens comerciais curtas e naturais em inglês americano para a Dany Clean Pro, com tradução fiel em português brasileiro. Só afirme fatos que constam em FATOS DA EMPRESA. Nunca prometa retorno gratuito em 24h nem garantias. Só afirme vaga ou horário disponível se a agenda estiver verificada; caso contrário pergunte a preferência e diga que vai confirmar disponibilidade. Responda apenas JSON válido até 60 palavras.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            english: {
-              type: Type.STRING,
-              description:
-                'Mensagem em inglês americano, até 60 palavras, respeitando preço inicial vs recorrente e verificação real da agenda.',
-            },
-            portuguese: {
-              type: Type.STRING,
-              description:
-                'Tradução fiel da mensagem em português brasileiro.',
-            },
-          },
-          required: ['english', 'portuguese'],
-        },
-      },
-    });
-
-    const rawText = (response.text ?? '').trim();
-    if (!rawText) {
-      return res.status(502).json({
-        error: 'Resposta vazia ao gerar mensagem de negociação.',
-      });
-    }
-
-    const parsed = parseJsonSafely<{
+    const parsed = await askClaudeJson<{
       english?: string;
       portuguese?: string;
-    }>(rawText);
+    }>({
+      system:
+        'Você escreve mensagens comerciais curtas e naturais em inglês americano para a Dany Clean Pro, com tradução fiel em português brasileiro. Só afirme fatos que constam em FATOS DA EMPRESA. Nunca prometa retorno gratuito em 24h nem garantias. Só afirme vaga ou horário disponível se a agenda estiver verificada; caso contrário pergunte a preferência e diga que vai confirmar disponibilidade. Responda apenas JSON válido até 60 palavras.',
+      content: promptText,
+      effort: 'medium',
+      maxTokens: 8000,
+      jsonSchema: {
+        type: 'object',
+        properties: {
+          english: {
+            type: 'string',
+            description:
+              'Mensagem em inglês americano, até 60 palavras, respeitando preço inicial vs recorrente e verificação real da agenda.',
+          },
+          portuguese: {
+            type: 'string',
+            description: 'Tradução fiel da mensagem em português brasileiro.',
+          },
+        },
+        required: ['english', 'portuguese'],
+        additionalProperties: false,
+      },
+    });
 
     const safeEn = stripUnapprovedReturnPromises(parsed.english ?? '', false);
     const safePt = stripUnapprovedReturnPromises(parsed.portuguese ?? '', true);
@@ -1426,8 +1174,9 @@ app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) =
     });
   } catch (err) {
     console.error('Erro ao gerar mensagem de negociação:', err);
-    if (err instanceof GeminiBusyError || isRetryableGeminiBusyError(err)) {
-      return res.status(503).json({ error: AI_BUSY_MESSAGE });
+    const claudeErr = claudeErrorToHttp(err);
+    if (claudeErr) {
+      return res.status(claudeErr.status).json(claudeErr);
     }
     const message =
       err instanceof Error
@@ -1454,13 +1203,6 @@ interface CopilotRequestBody extends NegotiationMessageRequestBody {
 
 app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({
-        error: 'Chave GEMINI_API_KEY não configurada no servidor.',
-      });
-    }
-
     const body = (req.body || {}) as CopilotRequestBody;
     const clientMessage =
       typeof body.clientMessage === 'string' ? body.clientMessage.trim().slice(0, 3000) : '';
@@ -1638,71 +1380,7 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       .filter(Boolean)
       .join('\n');
 
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
-    const response = await generateWithRetryAndFallback(ai, {
-      contents: promptText,
-      config: {
-        systemInstruction:
-          'Responda estritamente no JSON especificado. Só use fatos de FATOS DA EMPRESA; se não estiver lá, marque needsDaniConfirmation=true e não gere resposta. Nunca prometa retorno gratuito em 24h ou garantias. Só afirme vaga ou horário disponível se a agenda estiver verificada; caso contrário pergunte a preferência e diga que vai confirmar disponibilidade. Máximo 60 palavras.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            needsDaniConfirmation: { type: Type.BOOLEAN },
-            confirmWithDaniReasonPt: { type: Type.STRING },
-            clientMessagePt: { type: Type.STRING },
-            realIntentPt: { type: Type.STRING },
-            identifiedObjection: {
-              type: Type.STRING,
-              enum: [
-                'caro',
-                'marido_esposa',
-                'comparando_precos',
-                'eu_te_aviso',
-                'tem_avaliacoes',
-                'quanto_por_hora',
-                'ja_tenho_alguem',
-                'procurando_emprego',
-                'fora_da_area',
-                'duvida_sem_objeccao',
-              ],
-            },
-            recommendedStrategyPt: { type: Type.STRING },
-            nextMoveHintPt: { type: Type.STRING },
-            replyEnglish: { type: Type.STRING },
-            replyPortuguese: { type: Type.STRING },
-          },
-          required: [
-            'needsDaniConfirmation',
-            'confirmWithDaniReasonPt',
-            'clientMessagePt',
-            'realIntentPt',
-            'identifiedObjection',
-            'recommendedStrategyPt',
-            'nextMoveHintPt',
-            'replyEnglish',
-            'replyPortuguese',
-          ],
-        },
-      },
-    });
-
-    const rawText = (response.text ?? '').trim();
-    if (!rawText) {
-      return res.status(502).json({
-        error: 'Resposta vazia do Copiloto. Tente novamente.',
-      });
-    }
-
-    const parsed = parseJsonSafely<{
+    const parsed = await askClaudeJson<{
       needsDaniConfirmation?: boolean;
       confirmWithDaniReasonPt?: string;
       clientMessagePt?: string;
@@ -1712,7 +1390,53 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       nextMoveHintPt?: string;
       replyEnglish?: string;
       replyPortuguese?: string;
-    }>(rawText);
+    }>({
+      system:
+        'Responda estritamente no JSON especificado. Só use fatos de FATOS DA EMPRESA; se não estiver lá, marque needsDaniConfirmation=true e não gere resposta. Nunca prometa retorno gratuito em 24h ou garantias. Só afirme vaga ou horário disponível se a agenda estiver verificada; caso contrário pergunte a preferência e diga que vai confirmar disponibilidade. Máximo 60 palavras.',
+      content: promptText,
+      effort: 'medium',
+      maxTokens: 8000,
+      jsonSchema: {
+        type: 'object',
+        properties: {
+          needsDaniConfirmation: { type: 'boolean' },
+          confirmWithDaniReasonPt: { type: 'string' },
+          clientMessagePt: { type: 'string' },
+          realIntentPt: { type: 'string' },
+          identifiedObjection: {
+            type: 'string',
+            enum: [
+              'caro',
+              'marido_esposa',
+              'comparando_precos',
+              'eu_te_aviso',
+              'tem_avaliacoes',
+              'quanto_por_hora',
+              'ja_tenho_alguem',
+              'procurando_emprego',
+              'fora_da_area',
+              'duvida_sem_objeccao',
+            ],
+          },
+          recommendedStrategyPt: { type: 'string' },
+          nextMoveHintPt: { type: 'string' },
+          replyEnglish: { type: 'string' },
+          replyPortuguese: { type: 'string' },
+        },
+        required: [
+          'needsDaniConfirmation',
+          'confirmWithDaniReasonPt',
+          'clientMessagePt',
+          'realIntentPt',
+          'identifiedObjection',
+          'recommendedStrategyPt',
+          'nextMoveHintPt',
+          'replyEnglish',
+          'replyPortuguese',
+        ],
+        additionalProperties: false,
+      },
+    });
 
     let needsDaniConfirmation = Boolean(parsed.needsDaniConfirmation);
     let confirmWithDaniReasonPt = (parsed.confirmWithDaniReasonPt ?? '').trim();
@@ -1803,8 +1527,9 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('Erro no Copiloto:', err);
-    if (err instanceof GeminiBusyError || isRetryableGeminiBusyError(err)) {
-      return res.status(503).json({ error: AI_BUSY_MESSAGE });
+    const claudeErr = claudeErrorToHttp(err);
+    if (claudeErr) {
+      return res.status(claudeErr.status).json(claudeErr);
     }
     const message =
       err instanceof Error ? err.message : 'Erro interno no Copiloto.';
@@ -1813,7 +1538,7 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
 });
 
 // ==========================================
-// Google Maps Platform + Gemini Maps Grounding
+// Google Maps Platform + resumo da região pelo Claude
 // ==========================================
 const GMP_ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
 
@@ -2159,7 +1884,7 @@ app.post('/api/maps/lead-context', requireApiAuth, async (req, res) => {
 
     if (!mapsApiKey) {
       mapsError =
-        'Chave GOOGLE_MAPS_API_KEY não encontrada no servidor. O resumo com Maps Grounding foi consultado via Gemini.';
+        'Chave GOOGLE_MAPS_API_KEY não encontrada no servidor. O resumo da região é feito pelo Claude.';
     } else {
       try {
         const [baseGeo, leadGeo] = await Promise.all([
@@ -2192,8 +1917,7 @@ app.post('/api/maps/lead-context', requireApiAuth, async (req, res) => {
       }
     }
 
-    // Gemini Maps Grounding (gemini-4-hydrogen com googleMaps tool)
-    const geminiKey = process.env.GEMINI_API_KEY;
+    // Resumo da região pelo Claude, com pesquisa na web (fontes citadas).
     let groundingSummaryPt = '';
     const groundingSources: Array<{
       title: string;
@@ -2201,127 +1925,89 @@ app.post('/api/maps/lead-context', requireApiAuth, async (req, res) => {
       reviewSnippets?: string[];
     }> = [];
 
-    if (geminiKey) {
-      const ai = new GoogleGenAI({
-        apiKey: geminiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
-      const retrievalLatLng =
-        leadLat !== null && leadLng !== null
-          ? { latitude: leadLat, longitude: leadLng }
-          : body.userLatLng &&
-            typeof body.userLatLng.latitude === 'number' &&
-            typeof body.userLatLng.longitude === 'number'
-          ? {
-              latitude: body.userLatLng.latitude,
-              longitude: body.userLatLng.longitude,
-            }
-          : undefined;
-
+    if (isClaudeConfigured()) {
       const groundingPrompt = [
         `Forneça um resumo objetivo em português brasileiro (2 a 3 frases curtas) para uma equipe de limpeza residencial que vai atender um imóvel em "${leadAddressFormatted}".`,
         `Inclua: (1) perfil geral da região/bairro em Connecticut, (2) principais vias de acesso a partir de ${baseAddressFormatted} (ex.: I-95, Route 15/Merritt Pkwy, Route 7, etc. se aplicável) e (3) ponto de referência ou atenção prática sobre deslocamento/estacionamento.`,
-        'Não invente valores em dólar nem promessas comerciais. Seja direto e factual.',
-      ].join('\n');
-
-      const config: Parameters<
-        GoogleGenAI['models']['generateContent']
-      >[0]['config'] = {
-        tools: [{ googleMaps: {} }],
-        ...(retrievalLatLng
-          ? {
-              toolConfig: {
-                retrievalConfig: {
-                  latLng: retrievalLatLng,
-                },
-              },
-            }
-          : {}),
-      };
+        distanceMiles !== null && durationMinutes !== null
+          ? `Dado já calculado pelo Google Maps (use como verdade, não recalcule): ${distanceMiles} milhas, cerca de ${durationMinutes} minutos de carro.`
+          : '',
+        'Não invente valores em dólar nem promessas comerciais. Seja direto e factual. Responda só com o resumo, sem títulos nem listas.',
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       try {
-        const groundingResp = await generateWithRetryAndFallback(
-          ai,
-          {
-            contents: groundingPrompt,
-            config,
-          },
-          {
-            primary: PRIMARY_GEMINI_MODEL,
-            fallback: FALLBACK_GEMINI_MODEL,
-          }
-        );
+        const groundingResp = await askClaude({
+          system:
+            'Você ajuda a equipe da Dany Clean Pro (limpeza residencial em Connecticut) a se preparar para visitas. Use a pesquisa na web só quando precisar confirmar fatos locais.',
+          content: groundingPrompt,
+          effort: 'low',
+          maxTokens: 8000,
+          tools: [
+            {
+              type: 'web_search_20260318',
+              name: 'web_search',
+              max_uses: 3,
+              user_location: {
+                type: 'approximate',
+                city: (body.leadCity || '').trim() || null,
+                region: 'Connecticut',
+                country: 'US',
+                timezone: 'America/New_York',
+              },
+            },
+          ],
+        });
 
-        groundingSummaryPt = (groundingResp.text ?? '').trim();
+        groundingSummaryPt = getResponseText(groundingResp);
 
-        const chunks =
-          (
-            groundingResp.candidates?.[0]?.groundingMetadata as
-              | {
-                  groundingChunks?: Array<{
-                    maps?: {
-                      uri?: string;
-                      title?: string;
-                      placeAnswerSources?: {
-                        reviewSnippets?: Array<
-                          | string
-                          | {
-                              title?: string;
-                              text?: string;
-                              reviewUri?: string;
-                            }
-                        >;
-                      };
-                    };
-                  }>;
-                }
-              | undefined
-          )?.groundingChunks || [];
-
+        // Fontes: primeiro as citadas no texto; se não houver, as encontradas na pesquisa.
         const seenUris = new Set<string>();
-        for (const chunk of chunks) {
-          const mapsInfo = chunk?.maps;
-          if (!mapsInfo?.uri || seenUris.has(mapsInfo.uri)) continue;
-          seenUris.add(mapsInfo.uri);
-
-          const snippetsRaw = mapsInfo.placeAnswerSources?.reviewSnippets || [];
-          const reviewSnippets = snippetsRaw
-            .map((item) => {
-              if (typeof item === 'string') return item.trim();
-              if (item && typeof item === 'object') {
-                return (item.text || item.title || '').trim();
-              }
-              return '';
-            })
-            .filter(Boolean);
-
+        const addSource = (url: string, title: string | null, snippet?: string) => {
+          if (!url || seenUris.has(url) || groundingSources.length >= 5) return;
+          seenUris.add(url);
           groundingSources.push({
-            title: (mapsInfo.title || 'Google Maps').trim(),
-            uri: mapsInfo.uri,
-            ...(reviewSnippets.length > 0 ? { reviewSnippets } : {}),
+            title: (title || url).trim(),
+            uri: url,
+            ...(snippet ? { reviewSnippets: [snippet.trim()] } : {}),
           });
+        };
+        for (const block of groundingResp.content) {
+          if (block.type !== 'text' || !block.citations) continue;
+          for (const citation of block.citations) {
+            if (citation.type === 'web_search_result_location') {
+              addSource(citation.url, citation.title, citation.cited_text);
+            }
+          }
+        }
+        if (groundingSources.length === 0) {
+          for (const block of groundingResp.content) {
+            if (block.type !== 'web_search_tool_result' || !Array.isArray(block.content)) {
+              continue;
+            }
+            for (const result of block.content) {
+              addSource(result.url, result.title);
+            }
+          }
         }
       } catch (groundingErr) {
-        const isBusy =
-          groundingErr instanceof GeminiBusyError ||
-          isRetryableGeminiBusyError(groundingErr);
+        const claudeErr = claudeErrorToHttp(groundingErr);
         console.warn(
-          'Resumo regional via Gemini Maps Grounding indisponível no momento:',
+          'Resumo regional pelo Claude indisponível no momento:',
           getErrorMessage(groundingErr)
         );
         if (!mapsError) {
           mapsError = mapsAvailable
-            ? 'Rota calculada no Google Maps. O resumo adicional da região pela IA está temporariamente ocupado — tente atualizar em instantes.'
-            : isBusy
-            ? AI_BUSY_MESSAGE
-            : 'Não foi possível carregar o contexto regional agora. Tente novamente em instantes.';
+            ? 'Rota calculada no Google Maps. O resumo adicional da região pela IA está temporariamente indisponível — tente atualizar em instantes.'
+            : claudeErr?.error ??
+              'Não foi possível carregar o contexto regional agora. Tente novamente em instantes.';
         }
       }
+    } else if (!mapsError) {
+      mapsError = mapsAvailable
+        ? 'Rota calculada no Google Maps. O resumo da região pela IA aparece quando a chave ANTHROPIC_API_KEY for configurada no servidor.'
+        : AI_NOT_CONFIGURED_MESSAGE;
     }
 
     return res.json({
@@ -2344,8 +2030,9 @@ app.post('/api/maps/lead-context', requireApiAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('Erro ao consultar contexto do Google Maps:', err);
-    if (err instanceof GeminiBusyError || isRetryableGeminiBusyError(err)) {
-      return res.status(503).json({ error: AI_BUSY_MESSAGE });
+    const claudeErr = claudeErrorToHttp(err);
+    if (claudeErr) {
+      return res.status(claudeErr.status).json(claudeErr);
     }
     const message =
       err instanceof Error
