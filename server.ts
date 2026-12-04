@@ -12,10 +12,12 @@ import {
   claudeErrorToHttp,
   getResponseText,
   isClaudeBadRequest,
+  CLAUDE_MODEL,
   isClaudeConfigured,
 } from './server/claude.ts';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import crypto from 'crypto';
 
 dotenv.config();
 
@@ -27,6 +29,8 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '50mb' }));
+// Twilio envia webhooks como application/x-www-form-urlencoded
+app.use('/api/sms', express.urlencoded({ extended: false, limit: '200kb' }));
 
 // ==========================================================
 // Proteção das APIs via Firebase Auth ID Token (verifyIdToken)
@@ -1194,6 +1198,10 @@ interface CopilotHistoryTurnInput {
 }
 
 interface CopilotRequestBody extends NegotiationMessageRequestBody {
+  /** 'sms' quando a resposta sai direto por SMS pelo Twilio. */
+  channel?: string;
+  /** true quando o SMS veio de um número sem lead na calculadora. */
+  unknownContact?: boolean;
   clientMessage?: string;
   origin?: string;
   adCode?: string;
@@ -1233,7 +1241,17 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       Boolean(body.calendarVerified) && verifiedSlotsEn.length > 0;
     const verifiedSlotsLabelEn = verifiedSlotsEn.slice(0, 2).join(' or ');
 
-    const pricingCtx = resolvePricingContextForPrompt(body);
+    const unknownContact = body.unknownContact === true;
+    const pricingCtxRaw = resolvePricingContextForPrompt(body);
+    const pricingCtx = unknownContact
+      ? {
+          ...pricingCtxRaw,
+          isRecurring: false,
+          recurringStatus: 'not_applicable' as const,
+          priceSummaryText:
+            '- Preço: AINDA NÃO EXISTE ORÇAMENTO para este número (contato novo, sem lead na calculadora). PROIBIDO citar qualquer valor em dólar. Se a cliente pedir preço, peça de forma simples o que falta para orçar (quartos, banheiros e cidade ou ZIP) e diga que a Dani manda o valor exato.',
+        }
+      : pricingCtxRaw;
 
     const prevMsgs = Array.isArray(body.previousOutboundMessages)
       ? body.previousOutboundMessages
@@ -1269,7 +1287,9 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
         ? Math.round(body.twoHourPackagePrice)
         : 140;
 
-    const concessionRule = body.concession
+    const concessionRule = unknownContact
+      ? 'REGRA DO MOTOR: Contato sem orçamento na calculadora. PROIBIDO citar preço, desconto, abatimento ou brinde.'
+      : body.concession
       ? [
           `CONCESSÃO PERMITIDA PELO MOTOR DE REGRAS (${body.concession.type}): ${body.concession.description}.`,
           `Valor exato: $${body.concession.discountAmountDollar}${body.concession.proposedFinalPrice ? ` (preço final: $${body.concession.proposedFinalPrice})` : ''}.`,
@@ -1360,6 +1380,9 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       closingInstruction,
       '',
       'REGRAS ADICIONAIS:',
+      body.channel === 'sms'
+        ? '- CANAL: esta resposta sai por SMS para o celular da cliente. Texto puro, sem emoji, sem markdown, sem links inventados, sem assinatura longa.'
+        : '',
       '- Nunca listar o catálogo nem oferecer outros espaços, extras ou serviços que a cliente não perguntou.',
       '- Usar o primeiro nome da cliente e um detalhe concreto do que ela escreveu.',
       '- Não repetir preço já enviado (se priceAlreadySent = SIM), a não ser que a cliente pergunte pelo preço agora (ou se estiver em "Aguardando fotos" e ela enviou fotos/pediu valor exato). Quando citar preço recorrente, mantenha o valor inicial separado do valor por visita recorrente.',
@@ -1463,6 +1486,16 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
           confirmWithDaniReasonPt ||
           'Este lead não tem preço por visita recorrente calculado com segurança. Confirme o valor recorrente com a Dani antes de enviar.';
       }
+    }
+
+    if (
+      !needsDaniConfirmation &&
+      unknownContact &&
+      /\$\s*\d/.test(parsed.replyEnglish ?? '')
+    ) {
+      needsDaniConfirmation = true;
+      confirmWithDaniReasonPt =
+        'Este número ainda não tem orçamento na calculadora. Monte o orçamento antes de falar de preço.';
     }
 
     const safeReplyEn = needsDaniConfirmation
@@ -2039,6 +2072,410 @@ app.post('/api/maps/lead-context', requireApiAuth, async (req, res) => {
         ? err.message
         : 'Erro ao consultar dados do Google Maps.';
     return res.status(500).json({ error: message });
+  }
+});
+
+// ==========================================================
+// Conversas por SMS (Twilio)
+// Regra do negócio: NADA sai sem o clique humano em "Enviar".
+// Credenciais SOMENTE em variáveis de ambiente (repo é público).
+// ==========================================================
+const TWILIO_API_BASE = (process.env.TWILIO_API_BASE_URL || 'https://api.twilio.com').replace(/\/+$/, '');
+const SMS_MAX_BODY_CHARS = 1200;
+const SMS_OPT_OUT_KEYWORDS = new Set([
+  'STOP',
+  'STOPALL',
+  'UNSUBSCRIBE',
+  'CANCEL',
+  'END',
+  'QUIT',
+  'OPTOUT',
+  'REVOKE',
+]);
+const SMS_OPT_IN_KEYWORDS = new Set(['START', 'YES', 'UNSTOP']);
+const SMS_HELP_KEYWORDS = new Set(['HELP', 'INFO']);
+
+function normalizeUsPhone(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+  if (trimmed.startsWith('+') && digits.length >= 8 && digits.length <= 15) return `+${digits}`;
+  return '';
+}
+
+function smsKeyword(body: string): string {
+  return (body || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
+}
+
+function getTwilioConfig() {
+  const accountSid = (process.env.TWILIO_ACCOUNT_SID || '').trim();
+  const authToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
+  const apiKeySid = (process.env.TWILIO_API_KEY_SID || '').trim();
+  const apiKeySecret = (process.env.TWILIO_API_KEY_SECRET || '').trim();
+  const phoneNumber = normalizeUsPhone(process.env.TWILIO_PHONE_NUMBER || '');
+  const messagingServiceSid = (process.env.TWILIO_MESSAGING_SERVICE_SID || '').trim();
+  const useApiKey = Boolean(apiKeySid && apiKeySecret);
+  const missing: string[] = [];
+  if (!/^AC[0-9a-fA-F]{32}$/.test(accountSid)) missing.push('TWILIO_ACCOUNT_SID');
+  if (!authToken && !useApiKey) missing.push('TWILIO_AUTH_TOKEN');
+  if (!phoneNumber) missing.push('TWILIO_PHONE_NUMBER');
+  return {
+    accountSid,
+    authToken,
+    basicUser: useApiKey ? apiKeySid : accountSid,
+    basicPass: useApiKey ? apiKeySecret : authToken,
+    phoneNumber,
+    messagingServiceSid: /^MG[0-9a-fA-F]{32}$/.test(messagingServiceSid) ? messagingServiceSid : '',
+    missing,
+    configured: missing.length === 0,
+  };
+}
+
+interface TwilioMessageResource {
+  sid: string;
+  from: string;
+  to: string;
+  body: string | null;
+  direction: string;
+  status: string;
+  date_sent: string | null;
+  date_created: string | null;
+  error_code: number | null;
+  error_message?: string | null;
+  num_media?: string | null;
+}
+
+interface SmsMessageDto {
+  sid: string;
+  direction: 'in' | 'out';
+  body: string;
+  at: string;
+  status: string;
+  errorCode: number | null;
+  numMedia: number;
+}
+
+interface SmsThreadDto {
+  phone: string;
+  messages: SmsMessageDto[];
+  lastAt: string;
+  lastDirection: 'in' | 'out';
+  optedOut: boolean;
+}
+
+class TwilioApiError extends Error {
+  constructor(message: string, readonly statusCode: number, readonly twilioCode: number | null) {
+    super(message);
+    this.name = 'TwilioApiError';
+  }
+}
+
+async function twilioRequest<T>(
+  pathAndQuery: string,
+  init: { method?: 'GET' | 'POST'; form?: Record<string, string> } = {}
+): Promise<T> {
+  const cfg = getTwilioConfig();
+  const auth = Buffer.from(`${cfg.basicUser}:${cfg.basicPass}`).toString('base64');
+  const response = await fetch(`${TWILIO_API_BASE}${pathAndQuery}`, {
+    method: init.method || 'GET',
+    headers: {
+      Authorization: `Basic ${auth}`,
+      Accept: 'application/json',
+      ...(init.form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+    },
+    body: init.form ? new URLSearchParams(init.form).toString() : undefined,
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    const code = typeof payload.code === 'number' ? payload.code : null;
+    const message = typeof payload.message === 'string' ? payload.message : `HTTP ${response.status}`;
+    throw new TwilioApiError(message, response.status, code);
+  }
+  return payload as T;
+}
+
+async function listTwilioMessages(filter: { To?: string; From?: string }, pageSize: number) {
+  const cfg = getTwilioConfig();
+  const query = new URLSearchParams({ ...filter, PageSize: String(pageSize) });
+  const payload = await twilioRequest<{ messages?: TwilioMessageResource[] }>(
+    `/2010-04-01/Accounts/${cfg.accountSid}/Messages.json?${query.toString()}`
+  );
+  return Array.isArray(payload.messages) ? payload.messages : [];
+}
+
+function toSmsMessageDto(m: TwilioMessageResource): SmsMessageDto {
+  const rawDate = m.date_sent || m.date_created || '';
+  const parsed = new Date(rawDate);
+  return {
+    sid: m.sid,
+    direction: m.direction === 'inbound' ? 'in' : 'out',
+    body: typeof m.body === 'string' ? m.body : '',
+    at: Number.isNaN(parsed.getTime()) ? new Date(0).toISOString() : parsed.toISOString(),
+    status: m.status || '',
+    errorCode: typeof m.error_code === 'number' ? m.error_code : null,
+    numMedia: Number(m.num_media) || 0,
+  };
+}
+
+/** Opt-out vale pela última palavra-chave STOP/START que a cliente mandou. */
+function isOptedOut(messages: SmsMessageDto[]): boolean {
+  let optedOut = false;
+  for (const m of messages) {
+    if (m.direction !== 'in') continue;
+    const kw = smsKeyword(m.body);
+    if (SMS_OPT_OUT_KEYWORDS.has(kw)) optedOut = true;
+    else if (SMS_OPT_IN_KEYWORDS.has(kw)) optedOut = false;
+  }
+  return optedOut;
+}
+
+function buildSmsThreads(resources: TwilioMessageResource[], ownNumber: string): SmsThreadDto[] {
+  const seen = new Set<string>();
+  const byPhone = new Map<string, SmsMessageDto[]>();
+  for (const r of resources) {
+    if (!r || !r.sid || seen.has(r.sid)) continue;
+    seen.add(r.sid);
+    const dto = toSmsMessageDto(r);
+    const counterpart = normalizeUsPhone(dto.direction === 'in' ? r.from : r.to);
+    if (!counterpart || counterpart === ownNumber) continue;
+    const list = byPhone.get(counterpart) || [];
+    list.push(dto);
+    byPhone.set(counterpart, list);
+  }
+  const threads: SmsThreadDto[] = [];
+  for (const [phone, list] of byPhone) {
+    list.sort((a, b) => a.at.localeCompare(b.at));
+    const last = list[list.length - 1];
+    threads.push({
+      phone,
+      messages: list,
+      lastAt: last.at,
+      lastDirection: last.direction,
+      optedOut: isOptedOut(list),
+    });
+  }
+  threads.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  return threads;
+}
+
+let smsThreadsCache: { at: number; threads: SmsThreadDto[] } | null = null;
+const SMS_CACHE_MS = 8_000;
+let lastWebhookAt: string | null = null;
+
+async function loadSmsThreads(force = false): Promise<SmsThreadDto[]> {
+  if (!force && smsThreadsCache && Date.now() - smsThreadsCache.at < SMS_CACHE_MS) {
+    return smsThreadsCache.threads;
+  }
+  const cfg = getTwilioConfig();
+  const [inbound, outbound] = await Promise.all([
+    listTwilioMessages({ To: cfg.phoneNumber }, 200),
+    listTwilioMessages({ From: cfg.phoneNumber }, 200),
+  ]);
+  const threads = buildSmsThreads([...inbound, ...outbound], cfg.phoneNumber);
+  smsThreadsCache = { at: Date.now(), threads };
+  return threads;
+}
+
+function describeTwilioError(err: unknown): { status: number; message: string } {
+  if (err instanceof TwilioApiError) {
+    if (err.twilioCode === 21610) {
+      return { status: 409, message: 'Esta cliente pediu para não receber SMS (STOP). O envio foi bloqueado pelo Twilio.' };
+    }
+    if (err.statusCode === 401 || err.statusCode === 403) {
+      return { status: 500, message: 'O Twilio recusou as credenciais do servidor. Confira TWILIO_ACCOUNT_SID e TWILIO_AUTH_TOKEN.' };
+    }
+    if (err.twilioCode === 21211 || err.twilioCode === 21614) {
+      return { status: 400, message: 'Número de celular inválido ou que não recebe SMS.' };
+    }
+    return { status: 502, message: `Twilio: ${err.message}${err.twilioCode ? ` (código ${err.twilioCode})` : ''}` };
+  }
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    return { status: 504, message: 'O Twilio demorou para responder. Tente de novo.' };
+  }
+  return { status: 500, message: err instanceof Error ? err.message : 'Erro ao falar com o Twilio.' };
+}
+
+function computeTwilioSignature(authToken: string, url: string, params: Record<string, unknown>): string {
+  const data = Object.keys(params)
+    .sort()
+    .reduce((acc, key) => {
+      const value = params[key];
+      if (Array.isArray(value)) {
+        return acc + [...value].map(String).sort().map((v) => key + v).join('');
+      }
+      return acc + key + (value === undefined || value === null ? '' : String(value));
+    }, url);
+  return crypto.createHmac('sha1', authToken).update(Buffer.from(data, 'utf-8')).digest('base64');
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
+/** Valida X-Twilio-Signature. Testa a URL com e sem a porta padrão, como a biblioteca oficial. */
+function isValidTwilioRequest(req: Request, authToken: string): boolean {
+  const signature = req.header('X-Twilio-Signature') || '';
+  if (!signature || !authToken) return false;
+  const configuredUrl = (process.env.TWILIO_WEBHOOK_URL || '').trim();
+  const baseUrl = configuredUrl || `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+  const candidates = new Set<string>([baseUrl]);
+  try {
+    const parsed = new URL(baseUrl);
+    const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
+    if (parsed.port) {
+      parsed.port = '';
+      candidates.add(parsed.toString());
+    } else {
+      candidates.add(`${parsed.protocol}//${parsed.hostname}:${defaultPort}${parsed.pathname}${parsed.search}`);
+    }
+  } catch {
+    // URL inválida: fica só com a original
+  }
+  const params = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  for (const url of candidates) {
+    if (safeEqual(computeTwilioSignature(authToken, url, params), signature)) return true;
+  }
+  return false;
+}
+
+// Webhook do Twilio (SMS recebido). Não responde nada à cliente:
+// STOP/START/HELP já são respondidos automaticamente pelo Twilio.
+app.post('/api/sms', (req, res) => {
+  const cfg = getTwilioConfig();
+  if (!cfg.authToken) {
+    return res.status(503).type('text/plain').send('SMS webhook not configured');
+  }
+  if (!isValidTwilioRequest(req, cfg.authToken)) {
+    console.warn('Webhook /api/sms recusado: assinatura X-Twilio-Signature inválida.');
+    return res.status(403).type('text/plain').send('Invalid signature');
+  }
+  const from = normalizeUsPhone((req.body as Record<string, unknown>)?.From);
+  const keyword = smsKeyword(String((req.body as Record<string, unknown>)?.Body || ''));
+  lastWebhookAt = new Date().toISOString();
+  smsThreadsCache = null;
+  console.log(
+    `SMS recebido de ***${from.slice(-4)}${
+      SMS_OPT_OUT_KEYWORDS.has(keyword)
+        ? ' (STOP: opt-out)'
+        : SMS_OPT_IN_KEYWORDS.has(keyword)
+        ? ' (START: opt-in)'
+        : SMS_HELP_KEYWORDS.has(keyword)
+        ? ' (HELP)'
+        : ''
+    }`
+  );
+  return res
+    .status(200)
+    .type('text/xml')
+    .send('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
+});
+
+app.get('/api/sms/status', requireApiAuth, (req, res) => {
+  const cfg = getTwilioConfig();
+  return res.json({
+    twilioConfigured: cfg.configured,
+    missing: cfg.missing,
+    phoneLast4: cfg.phoneNumber ? cfg.phoneNumber.slice(-4) : '',
+    sendsVia: cfg.messagingServiceSid ? 'messaging_service' : 'phone_number',
+    webhookSignatureCheck: Boolean(cfg.authToken),
+    suggestedWebhookUrl:
+      (process.env.TWILIO_WEBHOOK_URL || '').trim() || `${req.protocol}://${req.get('host')}/api/sms`,
+    lastWebhookAt,
+    claudeConfigured: isClaudeConfigured(),
+    claudeModel: CLAUDE_MODEL,
+  });
+});
+
+app.get('/api/sms/threads', requireApiAuth, async (req, res) => {
+  const cfg = getTwilioConfig();
+  if (!cfg.configured) {
+    return res.json({ configured: false, missing: cfg.missing, threads: [] });
+  }
+  try {
+    const threads = await loadSmsThreads(req.query.refresh === '1');
+    return res.json({ configured: true, missing: [], threads, fetchedAt: new Date().toISOString() });
+  } catch (err) {
+    console.error('Erro ao ler SMS do Twilio:', err);
+    const info = describeTwilioError(err);
+    return res.status(info.status).json({ error: info.message });
+  }
+});
+
+// Idempotência: um mesmo clique (clientRequestId) nunca gera dois SMS.
+const smsSendResults = new Map<string, { at: number; payload: Record<string, unknown> }>();
+
+app.post('/api/sms/send', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  const cfg = getTwilioConfig();
+  if (!cfg.configured) {
+    return res.status(503).json({
+      error: `O envio por SMS ainda não está ligado no servidor. Falta configurar: ${cfg.missing.join(', ')}.`,
+    });
+  }
+  const body = (req.body || {}) as Record<string, unknown>;
+  if (body.humanConfirmed !== true) {
+    return res.status(400).json({ error: 'O envio precisa ser confirmado por uma pessoa (botão Enviar).' });
+  }
+  const to = normalizeUsPhone(body.to);
+  if (!to || to === cfg.phoneNumber) {
+    return res.status(400).json({ error: 'Número da cliente inválido.' });
+  }
+  const text = typeof body.body === 'string' ? body.body.replace(/\r\n/g, '\n').trim() : '';
+  if (!text) {
+    return res.status(400).json({ error: 'A mensagem está vazia.' });
+  }
+  if (text.length > SMS_MAX_BODY_CHARS) {
+    return res.status(400).json({ error: `Mensagem longa demais (máximo ${SMS_MAX_BODY_CHARS} caracteres).` });
+  }
+  const requestId =
+    typeof body.clientRequestId === 'string' ? body.clientRequestId.slice(0, 80) : '';
+  const now = Date.now();
+  for (const [key, entry] of smsSendResults) {
+    if (now - entry.at > 10 * 60_000) smsSendResults.delete(key);
+  }
+  if (requestId && smsSendResults.has(requestId)) {
+    return res.json({ ...smsSendResults.get(requestId)!.payload, duplicate: true });
+  }
+
+  try {
+    // Confere opt-out com o histórico mais recente desta cliente antes de enviar.
+    const recentFromClient = await listTwilioMessages({ From: to, To: cfg.phoneNumber }, 50);
+    const recentDtos = recentFromClient.map(toSmsMessageDto).sort((a, b) => a.at.localeCompare(b.at));
+    if (isOptedOut(recentDtos)) {
+      return res.status(409).json({
+        error: 'Esta cliente respondeu STOP e não quer mais receber SMS. Envio bloqueado.',
+        optedOut: true,
+      });
+    }
+
+    const form: Record<string, string> = { To: to, Body: text };
+    if (cfg.messagingServiceSid) form.MessagingServiceSid = cfg.messagingServiceSid;
+    else form.From = cfg.phoneNumber;
+    const sent = await twilioRequest<TwilioMessageResource>(
+      `/2010-04-01/Accounts/${cfg.accountSid}/Messages.json`,
+      { method: 'POST', form }
+    );
+    smsThreadsCache = null;
+    const payload = {
+      ok: true,
+      message: {
+        ...toSmsMessageDto({ ...sent, direction: sent.direction || 'outbound-api' }),
+        at: new Date().toISOString(),
+      },
+    };
+    if (requestId) smsSendResults.set(requestId, { at: now, payload });
+    console.log(
+      `SMS enviado para ***${to.slice(-4)} por ${req.authenticatedUser?.email || 'usuário'} (${sent.sid})`
+    );
+    return res.json(payload);
+  } catch (err) {
+    console.error('Erro ao enviar SMS:', err);
+    const info = describeTwilioError(err);
+    return res.status(info.status).json({ error: info.message });
   }
 });
 
