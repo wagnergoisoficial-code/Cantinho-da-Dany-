@@ -201,7 +201,7 @@ export function distanceMiles(a: GeoPoint, b: GeoPoint): number {
 const DAY_OFF_PATTERN =
   /\b(folga|off|day off|ferias|vacation|bloquead[oa]|blocked|feriado|holiday|nao agendar|indisponivel)\b/;
 
-function isDayOffEvent(evt: GoogleCalendarEvent): boolean {
+export function isDayOffEvent(evt: GoogleCalendarEvent): boolean {
   return DAY_OFF_PATTERN.test(normalizeText(evt.summary || ''));
 }
 
