@@ -56,9 +56,13 @@ export function stripOptOutNotice(text: string): string {
  * aqui só garante o "Reply STOP to opt out." no final.
  */
 export function buildFirstSmsDraft(text: string, firstMessage: boolean): string {
-  const clean = text.trim();
-  if (!firstMessage || OPT_OUT_NOTICE_RE.test(clean)) return clean;
-  return `${clean}\n\n${SMS_OPT_OUT_NOTICE}`;
+  let clean = text.trim();
+  if (!firstMessage) return clean;
+  const hasNotice = OPT_OUT_NOTICE_RE.test(clean);
+  if (hasNotice) clean = stripOptOutNotice(clean);
+  // A primeira mensagem precisa dizer quem envia (regra da Twilio/CTIA).
+  const sender = /dany\s*clean\s*pro/i.test(clean) ? '' : ' - Dany Clean Pro';
+  return `${clean}${sender}\n\n${SMS_OPT_OUT_NOTICE}`;
 }
 
 export function normalizeUsPhone(raw: string | null | undefined): string {

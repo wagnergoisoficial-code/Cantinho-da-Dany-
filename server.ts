@@ -21,6 +21,12 @@ import {
   getMetaConfig,
   loadFacebookLeads,
 } from './server/facebookLeads.ts';
+import {
+  checkDuplicateSend,
+  checkFirstMessageIdentity,
+  checkSmsWindow,
+  isSoftOptOut,
+} from './server/smsGuards.ts';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import crypto from 'crypto';
@@ -491,6 +497,12 @@ interface LeadReplyRequestBody {
   photoReasonsPt?: string[];
   cityAlreadyServed?: boolean;
   companyFacts?: string;
+  /** false = faltam quartos/banheiros ou tipo de limpeza: sem preço, pergunta o que falta. */
+  priceKnown?: boolean;
+  /** O que falta, em português (ex.: "quartos e banheiros"). */
+  missingPt?: string[];
+  /** Pergunta sugerida em inglês para o que falta. */
+  missingQuestionEn?: string;
 }
 
 const EN_WEEKDAY_RE = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi;
@@ -511,8 +523,15 @@ app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
     const str = (v: unknown, max: number) =>
       typeof v === 'string' ? v.trim().slice(0, max) : '';
 
-    const primary = toMoney(body.primaryPrice);
-    if (!primary) {
+    const priceKnown = body.priceKnown !== false;
+    const missingList = (Array.isArray(body.missingPt) ? body.missingPt : [])
+      .filter((m): m is string => typeof m === 'string')
+      .map((m) => m.trim().slice(0, 60))
+      .filter(Boolean)
+      .slice(0, 4);
+    const missingQuestionEn = str(body.missingQuestionEn, 200);
+    const primary = priceKnown ? toMoney(body.primaryPrice) : null;
+    if (priceKnown && !primary) {
       return res.status(400).json({
         error: 'Falta o preço da tabela. Confira quartos e tipo de serviço e tente de novo.',
       });
@@ -522,15 +541,18 @@ app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
     const biweekly = toMoney(body.biweeklyOption);
     const companyFactsRaw = typeof body.companyFacts === 'string' ? body.companyFacts : '';
     // Valores da tabela + valores que já estão escritos nos Fatos da Empresa (ex.: taxa de cancelamento).
-    const allowed = [
-      primary,
-      rangeMax,
-      recurring,
-      biweekly,
-      ...findDollarAmounts(companyFactsRaw || DEFAULT_COMPANY_FACTS),
-    ].filter((n): n is number => n !== null);
+    // Sem preço (faltam dados): nenhum valor em dólar pode aparecer.
+    const allowed = priceKnown
+      ? [
+          primary,
+          rangeMax,
+          recurring,
+          biweekly,
+          ...findDollarAmounts(companyFactsRaw || DEFAULT_COMPANY_FACTS),
+        ].filter((n): n is number => n !== null)
+      : [];
 
-    const slots = (Array.isArray(body.slots) ? body.slots : [])
+    const slots = (priceKnown && Array.isArray(body.slots) ? body.slots : [])
       .filter((s) => s && typeof s.id === 'string' && typeof s.en === 'string')
       .slice(0, 6)
       .map((s) => ({
@@ -545,7 +567,7 @@ app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
     const firstName = clientName.split(/\s+/)[0] || '';
     const city = str(body.city, 80);
     const companyFacts = sanitizeCompanyFactsForPrompt(str(body.companyFacts, 4000));
-    const photosRequired = Boolean(body.photosRequired);
+    const photosRequired = priceKnown && Boolean(body.photosRequired);
     const photoReasons = (Array.isArray(body.photoReasonsPt) ? body.photoReasonsPt : [])
       .filter((r): r is string => typeof r === 'string')
       .slice(0, 6);
@@ -560,7 +582,9 @@ app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
       biweekly ? `- Opção a cada duas semanas: $${biweekly} por visita.` : '',
     ].filter(Boolean);
 
-    const slotsBlock = hasSlots
+    const slotsBlock = !priceKnown
+      ? 'AGENDA: NÃO ofereça dia nem horário nesta mensagem (primeiro precisamos do dado que falta). chosenSlotIds = [].'
+      : hasSlots
       ? [
           `VAGAS LIVRES CONFERIDAS NA AGENDA DA DANI (cada uma já tem ${Number(body.durationHours) || 3}h livres para este serviço):`,
           ...slots.map((s) => `- id ${s.id}: ${s.en} (${s.whyPt || 'livre'})`),
@@ -593,8 +617,15 @@ app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
       `- Pets: ${str(body.petsLabel, 40) || 'não informado'}`,
       `- Observações: ${str(body.notes, 500) || 'nenhuma'}`,
       '',
-      'PREÇOS DA TABELA (os ÚNICOS valores em dólar que podem aparecer; nunca invente, arredonde ou dê desconto):',
-      ...priceLines,
+      ...(priceKnown
+        ? [
+            'PREÇOS DA TABELA (os ÚNICOS valores em dólar que podem aparecer; nunca invente, arredonde ou dê desconto):',
+            ...priceLines,
+          ]
+        : [
+            `SEM PREÇO: o lead não informou ${missingList.join(', ') || 'o tamanho da casa'}. PROIBIDO citar qualquer valor em dólar ou "a partir de". Diga que precisa desse detalhe para mandar o preço exato.`,
+            `A ÚNICA pergunta da mensagem é sobre o que falta${missingQuestionEn ? `, por exemplo: "${missingQuestionEn}"` : ''}.`,
+          ]),
       '',
       slotsBlock,
       '',
@@ -604,10 +635,14 @@ app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
       '',
       'ESTRUTURA DA MENSAGEM:',
       `1) Cumprimente pelo primeiro nome${firstName ? ` (${firstName})` : ''} e diga que é a Dani da Dany Clean Pro, citando um detalhe concreto do pedido dela.`,
-      '2) Dê o preço da tabela de forma clara (primeira limpeza e, se houver, o valor por visita recorrente).',
+      priceKnown
+        ? '2) Dê o preço da tabela de forma clara (primeira limpeza e, se houver, o valor por visita recorrente).'
+        : '2) Diga em meia frase que precisa de um detalhe para mandar o preço exato (sem citar valor).',
       '3) Um único argumento de valor curto (o que a limpeza inclui, ou que já atendemos na cidade se marcado acima, ou mais de 2.000 limpezas em Connecticut).',
       '4) Pedido de fotos se for o caso (frase afirmativa).',
-      '5) Termine com UMA única pergunta, sobre o dia (com as vagas escolhidas) ou preferência de dia.',
+      priceKnown
+        ? '5) Termine com UMA única pergunta, sobre o dia (com as vagas escolhidas) ou preferência de dia.'
+        : '5) Termine com UMA única pergunta: a do dado que falta.',
       'LIMITE: no máximo 60 palavras contando tudo. Frases curtas. Se pedir fotos e oferecer 2 vagas não couber, ofereça só 1 vaga ou corte o argumento de valor.',
       '',
       'REGRAS:',
@@ -659,7 +694,14 @@ app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
         (n) => !allowed.some((a) => Math.abs(a - n) < 0.01)
       );
       if (unknown.length > 0) {
-        problems.push(`A IA citou valor fora da tabela ($${unknown.join(', $')}).`);
+        problems.push(
+          priceKnown
+            ? `A IA citou valor fora da tabela ($${unknown.join(', $')}).`
+            : `A IA citou valor ($${unknown.join(', $')}) sem saber o tamanho da casa.`
+        );
+      }
+      if (!priceKnown && english && !english.includes('?')) {
+        problems.push('A mensagem não pergunta o dado que falta.');
       }
       if (chosen.length === 0) {
         if (matchesUnverifiedAvailability(english) || matchesUnverifiedAvailability(portuguese)) {
@@ -2564,7 +2606,7 @@ function buildSmsThreads(resources: TwilioMessageResource[], ownNumber: string):
       messages: list,
       lastAt: last.at,
       lastDirection: last.direction,
-      optedOut: isOptedOut(list),
+      optedOut: isOptedOut(list) || isSoftOptOut([...list].reverse().find((m) => m.direction === 'in')?.body || ''),
     });
   }
   threads.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
@@ -2751,15 +2793,54 @@ app.post('/api/sms/send', requireApiAuth, async (req: AuthenticatedRequest, res)
     return res.json({ ...smsSendResults.get(requestId)!.payload, duplicate: true });
   }
 
+  const firstContact = body.firstContact === true;
+  if (firstContact) {
+    const identityProblem = checkFirstMessageIdentity(text);
+    if (identityProblem) return res.status(400).json({ error: identityProblem });
+  }
+
   try {
     // Confere opt-out com o histórico mais recente desta cliente antes de enviar.
-    const recentFromClient = await listTwilioMessages({ From: to, To: cfg.phoneNumber }, 50);
+    const [recentFromClient, recentToClient] = await Promise.all([
+      listTwilioMessages({ From: to, To: cfg.phoneNumber }, 50),
+      listTwilioMessages({ From: cfg.phoneNumber, To: to }, 50),
+    ]);
     const recentDtos = recentFromClient.map(toSmsMessageDto).sort((a, b) => a.at.localeCompare(b.at));
     if (isOptedOut(recentDtos)) {
       return res.status(409).json({
         error: 'Esta cliente respondeu STOP e não quer mais receber SMS. Envio bloqueado.',
         optedOut: true,
       });
+    }
+    // "Stop texting me", "não quero mais"... na última mensagem dela.
+    const lastInbound = [...recentDtos].reverse().find((m) => m.direction === 'in');
+    if (lastInbound && isSoftOptOut(lastInbound.body)) {
+      return res.status(409).json({
+        error: `A última mensagem da cliente parece pedir para não receber mais SMS ("${lastInbound.body.slice(0, 80)}"). Envio bloqueado; se for engano, ligue para ela.`,
+        optedOut: true,
+      });
+    }
+
+    // Horário permitido (CT: 9h–20h). Fora dele, só resposta a uma cliente que
+    // escreveu nos últimos 30 minutos (conversa que ela mesma começou agora).
+    const windowCheck = checkSmsWindow();
+    if (!windowCheck.allowed) {
+      const clientJustWrote =
+        !firstContact &&
+        Boolean(lastInbound) &&
+        Date.now() - Date.parse(lastInbound!.at) < 30 * 60_000;
+      if (!clientJustWrote) {
+        return res.status(409).json({ error: windowCheck.reasonPt, quietHours: true });
+      }
+    }
+
+    // Duplicado: confere no próprio Twilio (vale entre aparelhos e reinícios).
+    const outboundDtos = recentToClient.map((m) =>
+      toSmsMessageDto({ ...m, direction: m.direction || 'outbound-api' })
+    );
+    const dup = checkDuplicateSend({ messages: outboundDtos, body: text, firstContact });
+    if (dup.blocked) {
+      return res.status(409).json({ error: dup.reasonPt, alreadySent: true, lastSentAt: dup.lastSentAt });
     }
 
     const form: Record<string, string> = { To: to, Body: text };

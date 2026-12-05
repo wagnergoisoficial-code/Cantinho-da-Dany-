@@ -28,9 +28,11 @@ export interface FacebookLead {
   street: string;
   state: string;
   answers: FacebookLeadAnswer[];
+  /** Caixa de consentimento para SMS no formulário (servidor antigo não manda). */
+  consent?: { asked: boolean; accepted: boolean | null };
 }
 
-export type FacebookLeadMark = 'aberto' | 'dispensado';
+export type FacebookLeadMark = 'aberto' | 'dispensado' | 'enviado';
 
 const MARKS_KEY = 'dcp_facebook_leads_marks_v1';
 const MAX_MARKS = 500;

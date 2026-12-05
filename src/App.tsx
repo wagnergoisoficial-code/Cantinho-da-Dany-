@@ -42,6 +42,7 @@ import { SmsInboxView } from './components/SmsInboxView';
 import { useSmsInbox } from './hooks/useSmsInbox';
 import { useFacebookLeads } from './hooks/useFacebookLeads';
 import { FacebookLeadsCard } from './components/FacebookLeadsCard';
+import { useLeadProposals } from './hooks/useLeadProposals';
 import {
   buildLeadTextForParser,
   buildStreetAddress,
@@ -67,6 +68,8 @@ import {
 } from './types/pricing';
 import { OptionalMapsProvider } from './components/LeadMapsPanel';
 import { calculateQuote, mapRoomsToTierId } from './utils/pricingEngine';
+import { buildNewLeadRecord } from './utils/leadRecord';
+import { LeadProposal, leadInputFromParsed } from './utils/leadProposal';
 import { buildQuoteMessages, isCityInServedList } from './utils/messageBuilder';
 import {
   NewLeadFlowCard,
@@ -822,6 +825,32 @@ export default function App() {
     ]
   );
 
+  // Leads do Facebook que já receberam SMS (de qualquer aparelho): sem proposta nova.
+  const facebookLeadsAlreadyMessaged = useMemo(() => {
+    const outPhones = new Set(
+      smsInbox.threads
+        .filter((t) => t.messages.some((m) => m.direction === 'out'))
+        .map((t) => t.phone)
+    );
+    return new Set(
+      facebookLeads.pending
+        .filter((l) => {
+          const phone = normalizeUsPhone(l.phone);
+          return Boolean(phone) && outPhones.has(phone);
+        })
+        .map((l) => l.id)
+    );
+  }, [smsInbox.threads, facebookLeads.pending]);
+
+  // Proposta pronta para os leads mais novos (preço, vaga, fotos, mensagem).
+  const leadProposals = useLeadProposals({
+    enabled: authStatus.authenticated && facebookLeads.configured === true,
+    leads: facebookLeads.pending,
+    skipIds: facebookLeadsAlreadyMessaged,
+    config,
+    bridge: calendarIntegration,
+  });
+
   const calculatorCalendarAvailability = useMemo(() => {
     const resolvedDates = resolveDateOptionsForCity(
       input.city,
@@ -985,108 +1014,9 @@ export default function App() {
     payload: Partial<ParsedLeadPayload>,
     sourceBadge: 'Lido em 0,1 s' | 'Lido com IA'
   ) => {
-    const zipCode = (payload.zip_code ?? '').trim();
-    // Link (ex.: página do Facebook) não é cidade: descarta e tenta pelo ZIP.
-    const rawCity = formatOfficialCityName(payload.cidade ?? '');
-    const deducedCity = rawCity || inferConnecticutCityFromZip(zipCode);
-    const formattedCity = deducedCity ? formatOfficialCityName(deducedCity) : '';
-
-    const quartos =
-      typeof payload.quartos === 'number' && Number.isFinite(payload.quartos)
-        ? payload.quartos
-        : null;
-    const banheiros =
-      typeof payload.banheiros === 'number' && Number.isFinite(payload.banheiros)
-        ? payload.banheiros
-        : null;
-    const mappedTierId = mapRoomsToTierId(quartos, banheiros, config.tiers);
-
-    const rawFreq =
-      payload.frequencia && payload.frequencia !== 'nao_informado'
-        ? payload.frequencia
-        : '';
-    const rawTipo =
-      payload.tipo && payload.tipo !== 'nao_informado' ? payload.tipo : '';
-
-    let nextServiceType: ServiceType = input.serviceType;
-    let serviceIdentified = false;
-    if (
-      rawTipo === 'recorrente' ||
-      rawTipo === 'deep_clean' ||
-      rawTipo === 'move_in_out' ||
-      rawTipo === 'visita_avulsa'
-    ) {
-      nextServiceType = rawTipo;
-      serviceIdentified = true;
-    } else if (
-      rawFreq === 'semanal' ||
-      rawFreq === 'quinzenal' ||
-      rawFreq === 'mensal'
-    ) {
-      nextServiceType = 'recorrente';
-      serviceIdentified = true;
-    } else if (rawFreq === 'unica') {
-      nextServiceType = 'primeira_avulsa';
-      serviceIdentified = true;
-    }
-
-    let nextFrequency: FrequencyType = input.frequency;
-    let frequencyIdentified = false;
-    if (
-      rawFreq === 'semanal' ||
-      rawFreq === 'quinzenal' ||
-      rawFreq === 'mensal'
-    ) {
-      nextFrequency = rawFreq;
-      frequencyIdentified = true;
-    }
-
-    const promoActive = Boolean(payload.promocao);
-    const promoPct =
-      promoActive &&
-      typeof payload.promocao_percentual === 'number' &&
-      payload.promocao_percentual > 0
-        ? String(payload.promocao_percentual)
-        : '';
-    const promoLabel = promoActive ? (payload.promocao_nome ?? '').trim() : '';
-
-    const nextMissing = new Set<string>();
-    const nome = (payload.nome ?? '').trim();
-    const telefone = (payload.telefone ?? '').trim();
-    const email = (payload.email ?? '').trim();
-    const dataDesejada = (payload.data_desejada ?? '').trim();
-    const melhorContato = (payload.melhor_contato ?? '').trim();
-    const observacoes = (payload.observacoes ?? '').trim();
-
-    if (!nome) nextMissing.add('clientName');
-    if (!telefone) nextMissing.add('phone');
-    if (!email) nextMissing.add('email');
-    if (!zipCode) nextMissing.add('zipCode');
-    if (!formattedCity) nextMissing.add('city');
-    if (!dataDesejada) nextMissing.add('desiredDate');
-    if (!melhorContato) nextMissing.add('bestContact');
-    if (!mappedTierId) nextMissing.add('selectedTierId');
-    if (!serviceIdentified) nextMissing.add('serviceType');
-    if (nextServiceType === 'recorrente' && !frequencyIdentified) {
-      nextMissing.add('frequency');
-    }
-
-    setInput((prev) => ({
-      ...prev,
-      clientName: nome,
-      phone: telefone,
-      email,
-      zipCode,
-      city: formattedCity,
-      desiredDate: dataDesejada,
-      bestContact: melhorContato,
-      notes: observacoes,
-      selectedTierId: mappedTierId ?? prev.selectedTierId,
-      serviceType: nextServiceType,
-      frequency: nextFrequency,
-      promoPercent: promoPct,
-      promoName: promoLabel,
-    }));
+    const parsed = leadInputFromParsed(payload, input, config.tiers);
+    const nextMissing = parsed.missing;
+    setInput((prev) => ({ ...prev, ...parsed.fields }));
 
     setCustomPrimaryPrice(null);
     setCustomRecurringPrice(null);
@@ -1194,18 +1124,100 @@ export default function App() {
     setLeadPasteText(text);
     // Já monta a resposta completa no cartão "Novo lead" (preço, vaga, fotos, mensagem).
     setNewLeadText(text);
-    setNewLeadResult(null);
     setNewLeadSavedId(null);
     setNewLeadError(null);
-    setNewLeadComposeNonce((n) => n + 1);
+    const ready = leadProposals.proposals[lead.id];
+    if (ready) {
+      setNewLeadResult({
+        english: ready.english,
+        portuguese: ready.portuguese,
+        source: ready.source,
+        fallbackReasonPt: ready.fallbackReasonPt,
+        strategyPt: ready.strategyPt,
+        askPhotos: ready.askPhotos,
+        photoReasonsPt: ready.photoReasonsPt,
+        dirtLevel: ready.dirtLevel,
+        dirtReasonPt: ready.dirtReasonPt,
+        chosenSlotIds: ready.chosenSlotIds,
+        slots: ready.slots,
+        priceLinePt: ready.priceLinePt,
+        serviceLinePt: ready.serviceLinePt,
+      });
+      setNewLeadPhase('ready');
+    } else {
+      setNewLeadResult(null);
+      setNewLeadComposeNonce((n) => n + 1);
+    }
     setOpenFacebookLeadId(lead.id);
     facebookLeads.mark(lead.id, 'aberto');
-    // Leva direto ao cartão do orçamento (a lista de leads fica acima dele).
+    // Leva ao cartão "Novo lead" (logo abaixo da lista de leads).
     window.setTimeout(() => {
-      const card = document.getElementById('orcamento-rapido');
+      const card = document.getElementById('novo-lead');
       if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
       else window.scrollTo({ top: 0, behavior: 'smooth' });
     }, 50);
+  };
+
+  // Lista de leads: Enviar + Confirmar -> servidor confere horário, STOP e
+  // duplicado no Twilio -> manda -> guarda o lead no histórico.
+  const handleSendFacebookLeadProposal = async (
+    lead: FacebookLead,
+    proposal: LeadProposal,
+    body: string
+  ) => {
+    const phone = normalizeUsPhone(lead.phone);
+    if (!phone) throw new Error('Telefone inválido.');
+    const response = await apiFetch('/api/sms/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        to: phone,
+        body,
+        humanConfirmed: true,
+        firstContact: true,
+        clientRequestId: `fb-lead-${lead.id}`,
+      }),
+    });
+    const payload = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      message?: import('./utils/smsInbox').SmsMessage;
+      alreadySent?: boolean;
+      duplicate?: boolean;
+    };
+    if (!response.ok || !payload.ok || !payload.message) {
+      if (payload.alreadySent) void smsInbox.refresh(true);
+      throw new Error(payload.error || 'O SMS não foi enviado. Tente de novo.');
+    }
+    smsInbox.addLocalOutbound(phone, payload.message);
+    if (!payload.duplicate) {
+      const calcForLead = calculateQuote(proposal.input, config);
+      persistNewLeadRecord(
+        buildNewLeadRecord({
+          input: proposal.input,
+          origin: 'Facebook',
+          calc: calcForLead,
+          finalPrimaryPrice: proposal.finalPrimaryPrice,
+          finalRecurringPrice: proposal.finalRecurringPrice,
+          english: body,
+          portuguese: proposal.edited ? '' : proposal.portuguese,
+          stage: !proposal.priceKnown
+            ? 'Novo'
+            : proposal.askPhotos
+            ? 'Aguardando fotos'
+            : 'Orçamento enviado',
+          leadText: proposal.leadText,
+          priceSent: proposal.priceKnown,
+        })
+      );
+    }
+    facebookLeads.mark(lead.id, 'enviado');
+  };
+
+  const handleOpenSmsConversation = (phone: string) => {
+    if (!phone) return;
+    setSmsChatDraft({ phone, body: '', nonce: Date.now() });
+    runWithSettingsGuard(() => setActiveTab('conversas'));
   };
 
   const handleAnalyzePhotos = async () => {
@@ -1298,8 +1310,6 @@ export default function App() {
     }
 
     setSaveError(null);
-    const nowIso = new Date().toISOString();
-    const today = getLocalDateString();
     const initialStage: NegotiationStage =
       override?.stage ??
       (input.serviceType === 'deep_clean' && photos.length === 0
@@ -1320,81 +1330,36 @@ export default function App() {
           calculatorCalendarAvailability
         );
 
-    const initialInteraction: LeadInteractionEntry = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: nowIso,
-      clientMessageEn: leadPasteText.trim(),
-      clientMessagePt: '',
-      realIntentPt: 'Solicitação inicial de orçamento',
-      objection: 'duvida_sem_objeccao',
-      sentReplyEn: initialQuoteMsgs.english,
-      sentReplyPt: initialQuoteMsgs.portuguese,
-      step: 0,
-      kind: 'initial_quote',
-    };
-
-    const newRecord: LeadQuoteRecord = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      createdAt: nowIso,
-      clientName: input.clientName.trim() || 'Lead sem nome',
-      phone: input.phone.trim(),
-      email: input.email.trim(),
-      streetAddress: (input.streetAddress || '').trim(),
-      zipCode: input.zipCode.trim(),
-      city: formatOfficialCityName(input.city),
-      desiredDate: input.desiredDate.trim(),
-      bestContact: input.bestContact.trim(),
+    const newRecord = buildNewLeadRecord({
+      input,
       origin: input.origin,
-      adCode: input.origin === 'Facebook' ? input.adCode.trim() : '',
-      notes: input.notes.trim(),
-      squareFeet: calc.parsedSqFt,
-      houseLabel: calc.selectedTier.label,
-      effectiveHouseLabel: calc.effectiveTier.label,
-      serviceType: input.serviceType,
-      frequency: input.serviceType === 'recorrente' ? input.frequency : null,
-      visitaAvulsaOption:
-        input.serviceType === 'visita_avulsa' ? input.visitaAvulsaOption : null,
-      houseCondition:
-        input.serviceType === 'visita_avulsa' ? null : input.houseCondition,
-      petsOption:
-        input.serviceType === 'visita_avulsa' ? null : input.petsOption,
-      tablePricePrimary: calc.primaryTablePrice,
-      promoPercent: calc.promoPercent > 0 ? calc.promoPercent : null,
-      promoName: input.promoName.trim(),
-      finalPricePrimary: finalPrimaryPrice,
-      tablePriceRecurring: calc.recurringTablePrice,
-      finalPriceRecurring: finalRecurringPrice,
-      aiConfidence: analysis ? analysis.confianca : null,
-      aiEstado: analysis ? analysis.estado : null,
-      status: 'Enviado',
-      lossReason: '',
+      calc,
+      finalPrimaryPrice,
+      finalRecurringPrice,
+      english: initialQuoteMsgs.english,
+      portuguese: initialQuoteMsgs.portuguese,
       stage: initialStage,
-      objection: null,
-      concession: null,
-      followUpStep: 2,
-      nextFollowUpDate: addDaysToDateString(today, 2),
-      firstOutboundAt: nowIso,
-      firstInboundAt: null,
-      lastOutboundAt: nowIso,
-      lastInboundAt: null,
-      consecutiveOutboundCount: 1,
-      blockedUntilDate: null,
-      hibernateUntilDate: null,
-      priceAlreadySent: initialStage !== 'Aguardando fotos',
-      lastGeneratedMessage: {
-        english: initialQuoteMsgs.english,
-        portuguese: initialQuoteMsgs.portuguese,
-        generatedAt: nowIso,
-        step: 0,
-        objection: null,
-      },
-      interactionHistory: [initialInteraction],
+      leadText: leadPasteText,
+      analysis,
       mapsInsight,
-      dayOption1: override?.dayOption1 ?? input.dayOption1,
-      dayOption2: override?.dayOption2 ?? input.dayOption2,
-      updatedAt: nowIso,
-    };
+      dayOption1: override?.dayOption1,
+      dayOption2: override?.dayOption2,
+    });
 
+    persistNewLeadRecord(newRecord);
+    setLastSavedLeadId(newRecord.id);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 6000);
+
+    if (openConversationAfter) {
+      setSelectedNegotiationLeadId(newRecord.id);
+      setActiveTab('negociacao');
+    }
+    return newRecord.id;
+  };
+
+  /** Guarda um lead novo no histórico (aparelho + nuvem). */
+  const persistNewLeadRecord = (newRecord: LeadQuoteRecord) => {
     const docId = normalizeDocId(newRecord.id);
     pendingLeadIdsRef.current.add(docId);
     setHistory((prev) => [newRecord, ...prev]);
@@ -1409,15 +1374,6 @@ export default function App() {
           'Não foi possível enviar o lead para a nuvem agora. Ele foi mantido localmente.'
         );
       });
-    setLastSavedLeadId(newRecord.id);
-    setJustSaved(true);
-    window.setTimeout(() => setJustSaved(false), 6000);
-
-    if (openConversationAfter) {
-      setSelectedNegotiationLeadId(newRecord.id);
-      setActiveTab('negociacao');
-    }
-    return newRecord.id;
   };
 
   // ==========================================================
@@ -1445,20 +1401,51 @@ export default function App() {
       bedrooms,
       input.houseCondition
     );
-    const slots = findLeadSlots({
-      bridge: calendarIntegration,
-      input,
-      cityFixedDays: config.cityFixedDays,
-      defaultDay1: config.defaultDayOption1,
-      defaultDay2: config.defaultDayOption2,
-      durationHours,
-    });
-    const photo = photoRules({
-      serviceType: input.serviceType,
-      condition: input.houseCondition,
-      bedrooms,
-      leadText,
-    });
+    const tierMissing = missingFields.has('selectedTierId');
+    const serviceMissing = missingFields.has('serviceType');
+    const priceKnown = !tierMissing && !serviceMissing;
+    const missingPt = [
+      tierMissing ? 'quartos e banheiros' : '',
+      serviceMissing ? 'tipo de limpeza / frequência' : '',
+    ].filter(Boolean);
+    const missingQuestion =
+      tierMissing && serviceMissing
+        ? {
+            en: 'How many bedrooms and bathrooms does your home have, and how often would you like it cleaned?',
+            pt: 'Quantos quartos e banheiros tem a sua casa, e com que frequência quer a limpeza?',
+          }
+        : tierMissing
+        ? {
+            en: 'How many bedrooms and bathrooms does your home have?',
+            pt: 'Quantos quartos e banheiros tem a sua casa?',
+          }
+        : {
+            en: 'Would you like a one-time cleaning or regular visits (weekly, every other week or monthly)?',
+            pt: 'Quer uma limpeza só ou visitas regulares (semanal, a cada 2 semanas ou mensal)?',
+          };
+    const slots = priceKnown
+      ? findLeadSlots({
+          bridge: calendarIntegration,
+          input,
+          cityFixedDays: config.cityFixedDays,
+          defaultDay1: config.defaultDayOption1,
+          defaultDay2: config.defaultDayOption2,
+          durationHours,
+        })
+      : {
+          status: 'none_free' as const,
+          durationHours,
+          slots: [],
+          statusPt: 'Sem vaga nesta mensagem: primeiro precisamos saber o tamanho da casa.',
+        };
+    const photo = priceKnown
+      ? photoRules({
+          serviceType: input.serviceType,
+          condition: input.houseCondition,
+          bedrooms,
+          leadText,
+        })
+      : { required: false, reasonsPt: [] as string[] };
     const prices = buildLeadPriceFacts({
       input,
       calc,
@@ -1466,7 +1453,7 @@ export default function App() {
       finalRecurringPrice,
       deepCleanRangeMarginPercent: config.deepCleanRangeMarginPercent,
     });
-    const priceLinePt = [
+    const priceLinePtKnown = [
       prices.rangeMax
         ? `$${prices.primary} a $${prices.rangeMax}`
         : `$${prices.primary}`,
@@ -1475,15 +1462,20 @@ export default function App() {
     ]
       .filter(Boolean)
       .join(', ');
-    const serviceLinePt = `${SERVICE_TYPE_LABELS[input.serviceType]}${
+    const priceLinePt = priceKnown
+      ? priceLinePtKnown
+      : `Sem preço: a cliente não informou ${missingPt.join(' e ')}. A mensagem pergunta isso.`;
+    const serviceLinePtKnown = `${SERVICE_TYPE_LABELS[input.serviceType]}${
       input.serviceType === 'recorrente'
         ? ` ${FREQUENCY_LABELS[input.frequency].toLowerCase()}`
         : ''
     } · ${calc.effectiveTier.label} · sujeira ${CONDITION_LABELS[
       input.houseCondition
     ].toLowerCase()}`;
+    const serviceLinePt = priceKnown ? serviceLinePtKnown : '';
 
-    const standard = buildQuoteMessages(
+    const firstNameForFallback = input.clientName.trim().split(/\s+/)[0] || '';
+    const standard = priceKnown ? buildQuoteMessages(
       input,
       calc,
       finalPrimaryPrice,
@@ -1493,7 +1485,10 @@ export default function App() {
       new Date(),
       config.cityFixedDays,
       slotsToAvailability(slots.slots.slice(0, 2))
-    );
+    ) : {
+      english: `Hi${firstNameForFallback ? ` ${firstNameForFallback}` : ''}, this is Dani from Dany Clean Pro. Thanks for your cleaning request! To send you the exact price: ${missingQuestion.en}`,
+      portuguese: `Oi${firstNameForFallback ? ` ${firstNameForFallback}` : ''}, aqui é a Dani da Dany Clean Pro. Obrigada pelo pedido de limpeza! Para mandar o preço exato: ${missingQuestion.pt}`,
+    };
     const base = {
       slots,
       photoReasonsPt: photo.reasonsPt,
@@ -1554,6 +1549,9 @@ export default function App() {
           photoReasonsPt: photo.reasonsPt,
           cityAlreadyServed: isCityInServedList(input.city, config.servedCities),
           companyFacts: config.companyFacts,
+          priceKnown,
+          missingPt,
+          missingQuestionEn: missingQuestion.en,
         }),
       });
       let payload: {
@@ -2212,10 +2210,17 @@ export default function App() {
             <div className="space-y-5 sm:space-y-6">
             <FacebookLeadsCard
               state={facebookLeads}
-              onOpenLead={handleOpenFacebookLead}
-              openLeadId={openFacebookLeadId}
+              proposals={leadProposals}
+              threads={smsInbox.threads}
+              smsReady={Boolean(smsInbox.status?.twilioConfigured)}
+              calendarConnected={calendarIntegration.connected}
+              onConnectCalendar={calendarIntegration.onSignIn}
+              onSend={handleSendFacebookLeadProposal}
+              onAdjust={handleOpenFacebookLead}
+              onOpenConversation={handleOpenSmsConversation}
             />
 
+            <div id="novo-lead" className="scroll-mt-4">
             <NewLeadFlowCard
               text={newLeadText}
               onChangeText={(value) => {
@@ -2252,6 +2257,7 @@ export default function App() {
               calendarConnected={calendarIntegration.connected}
               onConnectCalendar={calendarIntegration.onSignIn}
             />
+            </div>
 
             <SmartScheduleSuggestions
               leadCity={input.city}
