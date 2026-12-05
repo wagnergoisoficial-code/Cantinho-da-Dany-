@@ -46,6 +46,11 @@ export interface FacebookLeadDto {
   street: string;
   state: string;
   answers: FacebookLeadAnswer[];
+  /**
+   * Caixas de consentimento do formulário (custom_disclaimer_responses).
+   * asked=false: o formulário não tem caixa; accepted=false: tem e a pessoa não marcou.
+   */
+  consent: { asked: boolean; accepted: boolean | null };
 }
 
 interface GraphFieldData {
@@ -61,6 +66,7 @@ interface GraphLead {
   campaign_name?: string;
   is_organic?: boolean;
   field_data?: GraphFieldData[];
+  custom_disclaimer_responses?: Array<{ checkbox_key?: string; is_checked?: unknown }>;
 }
 
 interface GraphForm {
@@ -168,6 +174,16 @@ export function humanizeMetaKey(raw: string): string {
   return raw.replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/** "1", true, "true" = marcou; "", "0", false = não marcou. */
+export function readConsent(
+  responses: GraphLead['custom_disclaimer_responses']
+): { asked: boolean; accepted: boolean | null } {
+  const list = Array.isArray(responses) ? responses : [];
+  if (list.length === 0) return { asked: false, accepted: null };
+  const checked = (v: unknown) => v === true || v === 1 || /^(1|true|yes)$/i.test(String(v ?? '').trim());
+  return { asked: true, accepted: list.every((r) => checked(r?.is_checked)) };
+}
+
 export function normalizeLead(lead: GraphLead, formNames: Map<string, string>): FacebookLeadDto {
   const dto: FacebookLeadDto = {
     id: lead.id,
@@ -185,6 +201,7 @@ export function normalizeLead(lead: GraphLead, formNames: Map<string, string>): 
     street: '',
     state: '',
     answers: [],
+    consent: readConsent(lead.custom_disclaimer_responses),
   };
   let firstName = '';
   let lastName = '';
@@ -210,7 +227,10 @@ export function normalizeLead(lead: GraphLead, formNames: Map<string, string>): 
       dto[target] = value;
       continue;
     }
-    dto.answers.push({ key, question: humanizeMetaKey(key), answer: humanizeMetaKey(value) });
+    // Opções de múltipla escolha vêm como "every_two_weeks"; texto livre (com
+    // links, por exemplo) fica como a cliente escreveu.
+    const answer = /^[\w-]+$/.test(value) ? humanizeMetaKey(value) : value;
+    dto.answers.push({ key, question: humanizeMetaKey(key), answer });
   }
   if (!dto.name) dto.name = [firstName, lastName].filter(Boolean).join(' ');
   return dto;
@@ -251,7 +271,7 @@ export async function loadFacebookLeads(
     forms.map(async (form) => {
       try {
         const resp = await graphGet<{ data?: GraphLead[] }>(cfg, access.token, `${form.id}/leads`, {
-          fields: 'id,created_time,form_id,ad_name,campaign_name,is_organic,field_data',
+          fields: 'id,created_time,form_id,ad_name,campaign_name,is_organic,field_data,custom_disclaimer_responses',
           filtering,
           limit: '100',
         });
