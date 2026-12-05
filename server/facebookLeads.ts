@@ -210,7 +210,10 @@ export function normalizeLead(lead: GraphLead, formNames: Map<string, string>): 
       dto[target] = value;
       continue;
     }
-    dto.answers.push({ key, question: humanizeMetaKey(key), answer: humanizeMetaKey(value) });
+    // Opções de múltipla escolha vêm como "every_two_weeks"; texto livre (com
+    // links, por exemplo) fica como a cliente escreveu.
+    const answer = /^[\w-]+$/.test(value) ? humanizeMetaKey(value) : value;
+    dto.answers.push({ key, question: humanizeMetaKey(key), answer });
   }
   if (!dto.name) dto.name = [firstName, lastName].filter(Boolean).join(' ');
   return dto;

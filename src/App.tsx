@@ -1203,7 +1203,12 @@ export default function App() {
     setNewLeadComposeNonce((n) => n + 1);
     setOpenFacebookLeadId(lead.id);
     facebookLeads.mark(lead.id, 'aberto');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    // Leva direto ao cartão do orçamento (a lista de leads fica acima dele).
+    window.setTimeout(() => {
+      const card = document.getElementById('orcamento-rapido');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 50);
   };
 
   const handleAnalyzePhotos = async () => {
@@ -2251,6 +2256,7 @@ export default function App() {
               onConnectCalendar={calendarIntegration.onSignIn}
             />
 
+            <div id="orcamento-rapido" className="scroll-mt-4">
             <QuickQuoteCard
               input={input}
               calc={calc}
@@ -2270,6 +2276,7 @@ export default function App() {
               onSendViaChat={handleSendQuoteViaChat}
               chatBlockedReason={chatBlockedReason}
             />
+            </div>
 
             <SmartScheduleSuggestions
               leadCity={input.city}
