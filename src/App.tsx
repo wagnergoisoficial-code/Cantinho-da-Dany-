@@ -42,6 +42,14 @@ import { PricingEngineLayer } from './components/PricingEngineLayer';
 import { SettingsView } from './components/SettingsView';
 import { SmsInboxView } from './components/SmsInboxView';
 import { useSmsInbox } from './hooks/useSmsInbox';
+import { useFacebookLeads } from './hooks/useFacebookLeads';
+import { FacebookLeadsCard } from './components/FacebookLeadsCard';
+import {
+  buildLeadTextForParser,
+  buildStreetAddress,
+  extractAdCode,
+  FacebookLead,
+} from './utils/facebookLeads';
 import { buildFirstSmsDraft, normalizeUsPhone, SmsChatDraft } from './utils/smsInbox';
 import {
   AiPhotoAnalysis,
@@ -432,6 +440,9 @@ export default function App() {
 
   // Conversas SMS (Twilio): lê do servidor; atualiza mais rápido com a tela aberta.
   const smsInbox = useSmsInbox(authStatus.authenticated, activeTab === 'conversas');
+  // Leads do formulário instantâneo do Facebook (busca na Meta a cada 2 min).
+  const facebookLeads = useFacebookLeads(authStatus.authenticated);
+  const [openFacebookLeadId, setOpenFacebookLeadId] = useState<string | null>(null);
   // Orçamento enviado da calculadora para a aba Conversas SMS (texto pronto, sem enviar).
   const [smsChatDraft, setSmsChatDraft] = useState<SmsChatDraft | null>(null);
   const quotePhoneE164 = normalizeUsPhone(input.phone);
@@ -1167,6 +1178,32 @@ export default function App() {
     } finally {
       setIsParsingLead(false);
     }
+  };
+
+  // Lead do Facebook -> mesma leitura do "colar mensagem do lead", sem IA
+  // (campos do formulário já vêm separados). O orçamento aparece no cartão
+  // "Orçamento em 30 segundos"; a Dani envia com "Enviar pelo chat".
+  const handleOpenFacebookLead = (lead: FacebookLead) => {
+    const text = buildLeadTextForParser(lead);
+    const { payload } = parseLeadLocally(text);
+    setParseLeadError(null);
+    applyParsedLeadPayload(payload, 'Lido em 0,1 s');
+    setInput((prev) => ({
+      ...prev,
+      origin: 'Facebook',
+      adCode: extractAdCode(lead.adName),
+      streetAddress: buildStreetAddress(lead),
+    }));
+    setLeadPasteText(text);
+    // Já monta a resposta completa no cartão "Novo lead" (preço, vaga, fotos, mensagem).
+    setNewLeadText(text);
+    setNewLeadResult(null);
+    setNewLeadSavedId(null);
+    setNewLeadError(null);
+    setNewLeadComposeNonce((n) => n + 1);
+    setOpenFacebookLeadId(lead.id);
+    facebookLeads.mark(lead.id, 'aberto');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleAnalyzePhotos = async () => {
@@ -2171,6 +2208,12 @@ export default function App() {
             onResetScope={() => setActiveTab('calculadora')}
           >
             <div className="space-y-5 sm:space-y-6">
+            <FacebookLeadsCard
+              state={facebookLeads}
+              onOpenLead={handleOpenFacebookLead}
+              openLeadId={openFacebookLeadId}
+            />
+
             <NewLeadFlowCard
               text={newLeadText}
               onChangeText={(value) => {
