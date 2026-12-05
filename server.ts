@@ -452,6 +452,299 @@ app.post('/api/parse-lead', requireApiAuth, async (req, res) => {
   }
 });
 
+// ==========================================================
+// Fluxo "Novo lead": o Claude escreve a PRIMEIRA mensagem para a cliente.
+// O preço e as vagas chegam prontos do app (tabela de Ajustes + agenda);
+// o Claude só escolhe 1 ou 2 vagas da lista, decide se pede fotos e escreve.
+// Tudo é conferido aqui antes de voltar: valor em dólar fora da tabela,
+// dia fora das vagas ou promessa de horário sem agenda fazem a resposta
+// ser recusada (o app então usa a mensagem padrão).
+// ==========================================================
+interface LeadReplySlotInput {
+  id?: string;
+  en?: string;
+  pt?: string;
+  whyPt?: string;
+}
+
+interface LeadReplyRequestBody {
+  leadText?: string;
+  clientName?: string;
+  city?: string;
+  origin?: string;
+  houseLabel?: string;
+  bedrooms?: number;
+  serviceTypeLabel?: string;
+  frequencyLabel?: string;
+  conditionLabel?: string;
+  petsLabel?: string;
+  notes?: string;
+  primaryPrice?: number;
+  primaryLabelEn?: string;
+  rangeMax?: number | null;
+  recurringPrice?: number | null;
+  recurringLabelEn?: string | null;
+  biweeklyOption?: number | null;
+  slots?: LeadReplySlotInput[];
+  durationHours?: number;
+  photosRequired?: boolean;
+  photoReasonsPt?: string[];
+  cityAlreadyServed?: boolean;
+  companyFacts?: string;
+}
+
+const EN_WEEKDAY_RE = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi;
+
+function toMoney(n: unknown): number | null {
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+}
+
+function findDollarAmounts(text: string): number[] {
+  return Array.from(text.matchAll(/\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/g)).map((m) =>
+    Number(m[1].replace(/,/g, ''))
+  );
+}
+
+app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
+  try {
+    const body = (req.body || {}) as LeadReplyRequestBody;
+    const str = (v: unknown, max: number) =>
+      typeof v === 'string' ? v.trim().slice(0, max) : '';
+
+    const primary = toMoney(body.primaryPrice);
+    if (!primary) {
+      return res.status(400).json({
+        error: 'Falta o preço da tabela. Confira quartos e tipo de serviço e tente de novo.',
+      });
+    }
+    const rangeMax = toMoney(body.rangeMax);
+    const recurring = toMoney(body.recurringPrice);
+    const biweekly = toMoney(body.biweeklyOption);
+    const companyFactsRaw = typeof body.companyFacts === 'string' ? body.companyFacts : '';
+    // Valores da tabela + valores que já estão escritos nos Fatos da Empresa (ex.: taxa de cancelamento).
+    const allowed = [
+      primary,
+      rangeMax,
+      recurring,
+      biweekly,
+      ...findDollarAmounts(companyFactsRaw || DEFAULT_COMPANY_FACTS),
+    ].filter((n): n is number => n !== null);
+
+    const slots = (Array.isArray(body.slots) ? body.slots : [])
+      .filter((s) => s && typeof s.id === 'string' && typeof s.en === 'string')
+      .slice(0, 6)
+      .map((s) => ({
+        id: str(s.id, 40),
+        en: str(s.en, 60),
+        pt: str(s.pt, 60),
+        whyPt: str(s.whyPt, 120),
+      }));
+    const hasSlots = slots.length > 0;
+
+    const clientName = str(body.clientName, 120);
+    const firstName = clientName.split(/\s+/)[0] || '';
+    const city = str(body.city, 80);
+    const companyFacts = sanitizeCompanyFactsForPrompt(str(body.companyFacts, 4000));
+    const photosRequired = Boolean(body.photosRequired);
+    const photoReasons = (Array.isArray(body.photoReasonsPt) ? body.photoReasonsPt : [])
+      .filter((r): r is string => typeof r === 'string')
+      .slice(0, 6);
+
+    const priceLines = [
+      rangeMax
+        ? `- ${str(body.primaryLabelEn, 120) || 'deep cleaning'}: faixa de $${primary} a $${rangeMax} (sempre como faixa "usually $${primary} to $${rangeMax}").`
+        : `- ${str(body.primaryLabelEn, 120) || 'cleaning'}: $${primary}.`,
+      recurring
+        ? `- ${str(body.recurringLabelEn, 80) || 'recurring visits'}: $${recurring} por visita.`
+        : '',
+      biweekly ? `- Opção a cada duas semanas: $${biweekly} por visita.` : '',
+    ].filter(Boolean);
+
+    const slotsBlock = hasSlots
+      ? [
+          `VAGAS LIVRES CONFERIDAS NA AGENDA DA DANI (cada uma já tem ${Number(body.durationHours) || 3}h livres para este serviço):`,
+          ...slots.map((s) => `- id ${s.id}: ${s.en} (${s.whyPt || 'livre'})`),
+          'Escolha 1 ou 2 destas vagas (prefira as que estão perto de outro serviço e as mais cedo). Use o texto da vaga exatamente como está escrito. Feche com "I have an opening on X or Y. Which works better for you?" (ou só X e "Does that work for you?").',
+        ].join('\n')
+      : 'AGENDA: sem vaga conferida. PROIBIDO afirmar vaga, horário ou dia disponível. Feche perguntando que dia e horário ela prefere para você confirmar a disponibilidade. chosenSlotIds = [].';
+
+    const prohibitedRules = buildProhibitedCopyRules(
+      hasSlots,
+      slots.slice(0, 2).map((s) => s.en).join(' or ')
+    );
+
+    const promptText = [
+      'Você é a Dani, dona da Dany Clean Pro (limpeza residencial em Connecticut). Um lead novo acabou de chegar e você vai mandar a PRIMEIRA mensagem por SMS.',
+      'Objetivo: uma mensagem curta, calorosa e persuasiva que faça a cliente responder e agendar.',
+      '',
+      'FATOS DA EMPRESA (só afirme o que estiver aqui):',
+      companyFacts,
+      '',
+      'MENSAGEM ORIGINAL DO LEAD (pode estar em inglês ou português):',
+      str(body.leadText, 3000) || '(sem texto)',
+      '',
+      'DADOS JÁ LIDOS:',
+      `- Nome: ${firstName || 'não informado'}`,
+      `- Cidade: ${city || 'não informada'}${body.cityAlreadyServed ? ' (já atendemos nesta cidade)' : ''}`,
+      `- Origem: ${str(body.origin, 40) || 'não informada'}`,
+      `- Casa: ${str(body.houseLabel, 80) || 'não informada'}`,
+      `- Serviço: ${str(body.serviceTypeLabel, 60)}${body.frequencyLabel ? ` (${str(body.frequencyLabel, 30)})` : ''}`,
+      `- Nível de sujeira marcado: ${str(body.conditionLabel, 40) || 'padrão'}`,
+      `- Pets: ${str(body.petsLabel, 40) || 'não informado'}`,
+      `- Observações: ${str(body.notes, 500) || 'nenhuma'}`,
+      '',
+      'PREÇOS DA TABELA (os ÚNICOS valores em dólar que podem aparecer; nunca invente, arredonde ou dê desconto):',
+      ...priceLines,
+      '',
+      slotsBlock,
+      '',
+      photosRequired
+        ? `FOTOS: OBRIGATÓRIO pedir fotos (${photoReasons.join(', ') || 'primeira limpeza'}). Peça como frase afirmativa, sem ponto de interrogação, ex.: "Please text me 2 or 3 photos of the kitchen and bathrooms so I can confirm the exact price, no need to tidy up first." askPhotos = true.`
+        : 'FOTOS: só peça fotos se o texto do lead indicar sujeira fora do comum, casa muito grande ou algo incerto. Se pedir, use frase afirmativa (sem "?") e askPhotos = true.',
+      '',
+      'ESTRUTURA DA MENSAGEM:',
+      `1) Cumprimente pelo primeiro nome${firstName ? ` (${firstName})` : ''} e diga que é a Dani da Dany Clean Pro, citando um detalhe concreto do pedido dela.`,
+      '2) Dê o preço da tabela de forma clara (primeira limpeza e, se houver, o valor por visita recorrente).',
+      '3) Um único argumento de valor curto (o que a limpeza inclui, ou que já atendemos na cidade se marcado acima, ou mais de 2.000 limpezas em Connecticut).',
+      '4) Pedido de fotos se for o caso (frase afirmativa).',
+      '5) Termine com UMA única pergunta, sobre o dia (com as vagas escolhidas) ou preferência de dia.',
+      'LIMITE: no máximo 60 palavras contando tudo. Frases curtas. Se pedir fotos e oferecer 2 vagas não couber, ofereça só 1 vaga ou corte o argumento de valor.',
+      '',
+      'REGRAS:',
+      ...prohibitedRules.map((r) => `- ${r}`),
+      '- Não cite nenhum dia da semana que não esteja nas vagas escolhidas.',
+      '- Texto puro de SMS, sem emoji, sem link, sem assinatura. Não inclua "Reply STOP" (o app acrescenta sozinho).',
+      '',
+      'TAMBÉM AVALIE (para a Dani, em português):',
+      '- dirtLevel: padrao, moderado, pesado ou desconhecido, pelo que a cliente escreveu (se ela não falou nada, desconhecido).',
+      '- dirtReasonPt: uma frase curta explicando.',
+      '- strategyPt: uma frase curta com o porquê da mensagem e da escolha do dia.',
+      '- portuguese: tradução fiel da mensagem em inglês para português do Brasil.',
+    ].join('\n');
+
+    type LeadReplyAi = {
+      english?: string;
+      portuguese?: string;
+      askPhotos?: boolean;
+      photosReasonPt?: string;
+      chosenSlotIds?: string[];
+      dirtLevel?: string;
+      dirtReasonPt?: string;
+      strategyPt?: string;
+    };
+    const validIds = new Set(slots.map((s) => s.id));
+
+    const checkReply = (parsedReply: LeadReplyAi) => {
+      const english = sanitizeSmsMessageText(parsedReply.english || '');
+      const portuguese = sanitizeSmsMessageText(parsedReply.portuguese || '', true);
+      const chosenSlotIds = (
+        Array.isArray(parsedReply.chosenSlotIds) ? parsedReply.chosenSlotIds : []
+      )
+        .filter((id) => validIds.has(id))
+        .slice(0, 2);
+      const chosen = slots.filter((s) => chosenSlotIds.includes(s.id));
+
+      // Conferências: qualquer falha => tenta de novo uma vez; se continuar,
+      // o app usa a mensagem padrão.
+      const problems: string[] = [];
+      if (!english) problems.push('A IA não devolveu mensagem.');
+      const wordCount = english.split(/\s+/).filter(Boolean).length;
+      if (wordCount > 60) {
+        problems.push(`Mensagem com ${wordCount} palavras (máximo 60).`);
+      }
+      if ((english.match(/\?/g) || []).length > 1) {
+        problems.push('Mais de uma pergunta na mensagem.');
+      }
+      const unknown = findDollarAmounts(english).filter(
+        (n) => !allowed.some((a) => Math.abs(a - n) < 0.01)
+      );
+      if (unknown.length > 0) {
+        problems.push(`A IA citou valor fora da tabela ($${unknown.join(', $')}).`);
+      }
+      if (chosen.length === 0) {
+        if (matchesUnverifiedAvailability(english) || matchesUnverifiedAvailability(portuguese)) {
+          problems.push('A IA prometeu horário sem vaga conferida na agenda.');
+        }
+      }
+      const chosenText = chosen.map((s) => s.en.toLowerCase()).join(' ');
+      const weekdaysInText = Array.from(english.matchAll(EN_WEEKDAY_RE)).map((m) =>
+        m[1].toLowerCase()
+      );
+      if (weekdaysInText.some((w) => !chosenText.includes(w))) {
+        problems.push('A IA citou um dia que não está entre as vagas livres.');
+      }
+      if (matchesUnapprovedPromise(english)) {
+        problems.push('A IA fez uma promessa que não está nos fatos da empresa.');
+      }
+      return { english, portuguese, chosen, problems };
+    };
+
+    const callClaude = (extraNote: string) =>
+      askClaudeJson<LeadReplyAi>({
+        system:
+          'Responda só no JSON pedido. Nunca invente preço, desconto, vaga ou política. Máximo 60 palavras na mensagem em inglês e uma única pergunta no final.',
+        content: extraNote ? `${promptText}\n\n${extraNote}` : promptText,
+        effort: 'medium',
+        maxTokens: 6000,
+        jsonSchema: {
+          type: 'object',
+          properties: {
+            english: { type: 'string' },
+            portuguese: { type: 'string' },
+            askPhotos: { type: 'boolean' },
+            photosReasonPt: { type: 'string' },
+            chosenSlotIds: { type: 'array', items: { type: 'string' } },
+            dirtLevel: { type: 'string', enum: ['padrao', 'moderado', 'pesado', 'desconhecido'] },
+            dirtReasonPt: { type: 'string' },
+            strategyPt: { type: 'string' },
+          },
+          required: [
+            'english',
+            'portuguese',
+            'askPhotos',
+            'photosReasonPt',
+            'chosenSlotIds',
+            'dirtLevel',
+            'dirtReasonPt',
+            'strategyPt',
+          ],
+          additionalProperties: false,
+        },
+      });
+
+    let parsed = await callClaude('');
+    let checked = checkReply(parsed);
+    if (checked.problems.length > 0) {
+      parsed = await callClaude(
+        `A TENTATIVA ANTERIOR FOI RECUSADA PELA CONFERÊNCIA: ${checked.problems.join(' ')} Mensagem recusada: "${checked.english}". Escreva de novo corrigindo isso.`
+      );
+      checked = checkReply(parsed);
+    }
+    const { english, portuguese, chosen, problems } = checked;
+
+    return res.json({
+      english,
+      portuguese,
+      askPhotos: photosRequired || Boolean(parsed.askPhotos),
+      photosReasonPt: str(parsed.photosReasonPt, 300),
+      chosenSlotIds: chosen.map((s) => s.id),
+      dirtLevel: parsed.dirtLevel || 'desconhecido',
+      dirtReasonPt: str(parsed.dirtReasonPt, 300),
+      strategyPt: str(parsed.strategyPt, 400),
+      problems,
+    });
+  } catch (err) {
+    console.error('Erro ao montar a resposta do lead:', err);
+    const claudeErr = claudeErrorToHttp(err);
+    if (claudeErr) {
+      return res.status(claudeErr.status).json(claudeErr);
+    }
+    return res.status(500).json({
+      error: 'Erro interno ao montar a mensagem com a IA.',
+    });
+  }
+});
+
 interface NegotiationMessageRequestBody {
   clientName?: string;
   city?: string;

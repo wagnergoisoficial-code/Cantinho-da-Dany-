@@ -21,7 +21,10 @@ import {
   Settings,
 } from 'lucide-react';
 import {
+  CONDITION_LABELS,
+  FREQUENCY_LABELS,
   INITIAL_LEAD_STATE,
+  PETS_LABELS,
   SERVICE_TYPE_LABELS,
 } from './data/defaultPricing';
 import { AuthGate } from './components/AuthGate';
@@ -66,7 +69,20 @@ import {
 } from './types/pricing';
 import { OptionalMapsProvider } from './components/LeadMapsPanel';
 import { calculateQuote, mapRoomsToTierId } from './utils/pricingEngine';
-import { buildQuoteMessages } from './utils/messageBuilder';
+import { buildQuoteMessages, isCityInServedList } from './utils/messageBuilder';
+import {
+  NewLeadFlowCard,
+  NewLeadPhase,
+  NewLeadResult,
+} from './components/NewLeadFlowCard';
+import {
+  buildLeadPriceFacts,
+  estimateJobHours,
+  findLeadSlots,
+  getBedroomCountFromTier,
+  photoRules,
+  slotsToAvailability,
+} from './utils/leadFlow';
 import {
   addDaysToDateString,
   getLocalDateString,
@@ -1087,17 +1103,19 @@ export default function App() {
     );
   };
 
-  const handleParseLead = async () => {
-    if (!leadPasteText.trim()) return;
+  /** Lê a mensagem do lead e preenche os campos. Devolve true se preencheu. */
+  const handleParseLead = async (textOverride?: string): Promise<boolean> => {
+    const sourceText = textOverride ?? leadPasteText;
+    if (!sourceText.trim()) return false;
     setParseLeadError(null);
     setParseLeadSummary(null);
     setParseSourceBadge(null);
 
     // 1. Leitura local instantânea no navegador (sem chamar a IA)
-    const localResult = parseLeadLocally(leadPasteText);
+    const localResult = parseLeadLocally(sourceText);
     if (localResult.matchedFieldsCount >= 3) {
       applyParsedLeadPayload(localResult.payload, 'Lido em 0,1 s');
-      return;
+      return true;
     }
 
     // 2. Fallback para o Claude apenas para texto livre (< 3 campos locais)
@@ -1106,7 +1124,7 @@ export default function App() {
       const response = await apiFetch('/api/parse-lead', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: leadPasteText }),
+        body: JSON.stringify({ text: sourceText }),
       });
 
       let payload: Partial<ParsedLeadPayload> & { error?: string } = {};
@@ -1125,7 +1143,7 @@ export default function App() {
           setParseLeadSummary(
             'IA indisponível no momento — campos detectados foram preenchidos pelo leitor local. Revise e complete os itens em amarelo.'
           );
-          return;
+          return true;
         }
         if (response.status === 503 || response.status === 429) {
           throw new Error(
@@ -1139,6 +1157,7 @@ export default function App() {
       }
 
       applyParsedLeadPayload(payload, 'Lido com IA');
+      return true;
     } catch (err) {
       if (
         !(err instanceof Error && /autenticação|acesso negado|sessão expirada/i.test(err.message)) &&
@@ -1148,13 +1167,14 @@ export default function App() {
         setParseLeadSummary(
           'IA indisponível no momento — campos detectados foram preenchidos pelo leitor local. Revise e complete os itens em amarelo.'
         );
-      } else {
-        setParseLeadError(
-          err instanceof Error
-            ? err.message
-            : 'Erro ao interpretar a mensagem do lead.'
-        );
+        return true;
       }
+      setParseLeadError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao interpretar a mensagem do lead.'
+      );
+      return false;
     } finally {
       setIsParsingLead(false);
     }
@@ -1175,6 +1195,12 @@ export default function App() {
       streetAddress: buildStreetAddress(lead),
     }));
     setLeadPasteText(text);
+    // Já monta a resposta completa no cartão "Novo lead" (preço, vaga, fotos, mensagem).
+    setNewLeadText(text);
+    setNewLeadResult(null);
+    setNewLeadSavedId(null);
+    setNewLeadError(null);
+    setNewLeadComposeNonce((n) => n + 1);
     setOpenFacebookLeadId(lead.id);
     facebookLeads.mark(lead.id, 'aberto');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1247,7 +1273,16 @@ export default function App() {
     }
   };
 
-  const saveLeadFromCalculator = (openConversationAfter: boolean) => {
+  const saveLeadFromCalculator = (
+    openConversationAfter: boolean,
+    override?: {
+      english: string;
+      portuguese: string;
+      stage?: NegotiationStage;
+      dayOption1?: string;
+      dayOption2?: string;
+    }
+  ): string | null => {
     if (!input.origin) {
       setMissingFields((prev) => {
         const next = new Set(prev);
@@ -1257,28 +1292,31 @@ export default function App() {
       setSaveError(
         'Selecione a Origem do lead na Camada 1 antes de salvar no histórico.'
       );
-      return;
+      return null;
     }
 
     setSaveError(null);
     const nowIso = new Date().toISOString();
     const today = getLocalDateString();
     const initialStage: NegotiationStage =
-      input.serviceType === 'deep_clean' && photos.length === 0
+      override?.stage ??
+      (input.serviceType === 'deep_clean' && photos.length === 0
         ? 'Aguardando fotos'
-        : 'Orçamento enviado';
+        : 'Orçamento enviado');
 
-    const initialQuoteMsgs = buildQuoteMessages(
-      input,
-      calc,
-      finalPrimaryPrice,
-      finalRecurringPrice,
-      config.deepCleanRangeMarginPercent,
-      config.servedCities,
-      new Date(),
-      config.cityFixedDays,
-      calculatorCalendarAvailability
-    );
+    const initialQuoteMsgs = override
+      ? { english: override.english, portuguese: override.portuguese }
+      : buildQuoteMessages(
+          input,
+          calc,
+          finalPrimaryPrice,
+          finalRecurringPrice,
+          config.deepCleanRangeMarginPercent,
+          config.servedCities,
+          new Date(),
+          config.cityFixedDays,
+          calculatorCalendarAvailability
+        );
 
     const initialInteraction: LeadInteractionEntry = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1350,8 +1388,8 @@ export default function App() {
       },
       interactionHistory: [initialInteraction],
       mapsInsight,
-      dayOption1: input.dayOption1,
-      dayOption2: input.dayOption2,
+      dayOption1: override?.dayOption1 ?? input.dayOption1,
+      dayOption2: override?.dayOption2 ?? input.dayOption2,
       updatedAt: nowIso,
     };
 
@@ -1377,6 +1415,265 @@ export default function App() {
       setSelectedNegotiationLeadId(newRecord.id);
       setActiveTab('negociacao');
     }
+    return newRecord.id;
+  };
+
+  // ==========================================================
+  // Fluxo "Novo lead": ler -> preço da tabela -> vaga na agenda ->
+  // Claude decide fotos e escreve -> Dani confere e envia pelo chat.
+  // ==========================================================
+  const [newLeadText, setNewLeadText] = useState('');
+  const [newLeadPhase, setNewLeadPhase] = useState<NewLeadPhase>('idle');
+  const [newLeadError, setNewLeadError] = useState<string | null>(null);
+  const [newLeadResult, setNewLeadResult] = useState<NewLeadResult | null>(null);
+  const [newLeadSavedId, setNewLeadSavedId] = useState<string | null>(null);
+  const [newLeadComposeNonce, setNewLeadComposeNonce] = useState(0);
+  const handledComposeNonceRef = useRef(0);
+
+  const composeNewLeadReply = async () => {
+    setNewLeadPhase('composing');
+    setNewLeadError(null);
+    const leadText = newLeadText.trim();
+    const bedrooms = getBedroomCountFromTier(
+      calc.effectiveTier.id,
+      calc.effectiveTier.label
+    );
+    const durationHours = estimateJobHours(
+      input.serviceType,
+      bedrooms,
+      input.houseCondition
+    );
+    const slots = findLeadSlots({
+      bridge: calendarIntegration,
+      input,
+      cityFixedDays: config.cityFixedDays,
+      defaultDay1: config.defaultDayOption1,
+      defaultDay2: config.defaultDayOption2,
+      durationHours,
+    });
+    const photo = photoRules({
+      serviceType: input.serviceType,
+      condition: input.houseCondition,
+      bedrooms,
+      leadText,
+    });
+    const prices = buildLeadPriceFacts({
+      input,
+      calc,
+      finalPrimaryPrice,
+      finalRecurringPrice,
+      deepCleanRangeMarginPercent: config.deepCleanRangeMarginPercent,
+    });
+    const priceLinePt = [
+      prices.rangeMax
+        ? `$${prices.primary} a $${prices.rangeMax}`
+        : `$${prices.primary}`,
+      prices.recurring ? `depois $${prices.recurring} por visita` : '',
+      prices.biweeklyOption ? `(ou $${prices.biweeklyOption} a cada duas semanas)` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const serviceLinePt = `${SERVICE_TYPE_LABELS[input.serviceType]}${
+      input.serviceType === 'recorrente'
+        ? ` ${FREQUENCY_LABELS[input.frequency].toLowerCase()}`
+        : ''
+    } · ${calc.effectiveTier.label} · sujeira ${CONDITION_LABELS[
+      input.houseCondition
+    ].toLowerCase()}`;
+
+    const standard = buildQuoteMessages(
+      input,
+      calc,
+      finalPrimaryPrice,
+      finalRecurringPrice,
+      config.deepCleanRangeMarginPercent,
+      config.servedCities,
+      new Date(),
+      config.cityFixedDays,
+      slotsToAvailability(slots.slots.slice(0, 2))
+    );
+    const base = {
+      slots,
+      photoReasonsPt: photo.reasonsPt,
+      priceLinePt,
+      serviceLinePt,
+    };
+    const fallBackToStandard = (reasonPt: string) =>
+      setNewLeadResult({
+        ...base,
+        english: standard.english,
+        portuguese: standard.portuguese,
+        source: 'padrao',
+        fallbackReasonPt: `${reasonPt} Usei a mensagem padrão da calculadora${
+          photo.required && input.serviceType !== 'deep_clean'
+            ? '; ela não pede fotos, então peça se achar preciso'
+            : ''
+        }.`,
+        strategyPt: '',
+        askPhotos: input.serviceType === 'deep_clean',
+        dirtLevel: 'desconhecido',
+        dirtReasonPt: '',
+        chosenSlotIds: slots.slots.slice(0, 2).map((s) => s.id),
+      });
+
+    try {
+      const response = await apiFetch('/api/lead-reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leadText,
+          clientName: input.clientName,
+          city: formatOfficialCityName(input.city),
+          origin: input.origin,
+          houseLabel: calc.effectiveTier.label,
+          bedrooms,
+          serviceTypeLabel: SERVICE_TYPE_LABELS[input.serviceType],
+          frequencyLabel:
+            input.serviceType === 'recorrente'
+              ? FREQUENCY_LABELS[input.frequency]
+              : '',
+          conditionLabel: CONDITION_LABELS[input.houseCondition],
+          petsLabel: PETS_LABELS[input.petsOption],
+          notes: input.notes,
+          primaryPrice: prices.primary,
+          primaryLabelEn: prices.primaryLabelEn,
+          rangeMax: prices.rangeMax,
+          recurringPrice: prices.recurring,
+          recurringLabelEn: prices.recurringLabelEn,
+          biweeklyOption: prices.biweeklyOption,
+          slots: slots.slots.map((s) => ({
+            id: s.id,
+            en: s.en,
+            pt: s.pt,
+            whyPt: s.whyPt,
+          })),
+          durationHours,
+          photosRequired: photo.required,
+          photoReasonsPt: photo.reasonsPt,
+          cityAlreadyServed: isCityInServedList(input.city, config.servedCities),
+          companyFacts: config.companyFacts,
+        }),
+      });
+      let payload: {
+        error?: string;
+        english?: string;
+        portuguese?: string;
+        askPhotos?: boolean;
+        photosReasonPt?: string;
+        chosenSlotIds?: string[];
+        dirtLevel?: string;
+        dirtReasonPt?: string;
+        strategyPt?: string;
+        problems?: string[];
+      } = {};
+      try {
+        payload = (await response.json()) as typeof payload;
+      } catch {
+        payload = {};
+      }
+      if (!response.ok) {
+        fallBackToStandard(payload.error || 'O Claude não respondeu agora.');
+      } else if (payload.problems && payload.problems.length > 0) {
+        fallBackToStandard(
+          `O texto do Claude não passou na conferência (${payload.problems.join(' ')}).`
+        );
+      } else {
+        const dirt = payload.dirtLevel;
+        const reasons = [...photo.reasonsPt];
+        if (!photo.required && payload.askPhotos && payload.photosReasonPt) {
+          reasons.push(payload.photosReasonPt);
+        }
+        setNewLeadResult({
+          ...base,
+          photoReasonsPt: reasons,
+          english: payload.english || '',
+          portuguese: payload.portuguese || '',
+          source: 'claude',
+          fallbackReasonPt: null,
+          strategyPt: payload.strategyPt || '',
+          askPhotos: Boolean(payload.askPhotos),
+          dirtLevel:
+            dirt === 'padrao' || dirt === 'moderado' || dirt === 'pesado'
+              ? dirt
+              : 'desconhecido',
+          dirtReasonPt: payload.dirtReasonPt || '',
+          chosenSlotIds: payload.chosenSlotIds || [],
+        });
+      }
+    } catch (err) {
+      fallBackToStandard(
+        err instanceof Error && err.message
+          ? `${err.message}.`
+          : 'Falha de conexão com o Claude.'
+      );
+    } finally {
+      setNewLeadPhase('ready');
+    }
+  };
+
+  // Roda depois que os campos lidos já viraram preço (próxima renderização).
+  useEffect(() => {
+    if (newLeadComposeNonce === 0) return;
+    if (handledComposeNonceRef.current === newLeadComposeNonce) return;
+    handledComposeNonceRef.current = newLeadComposeNonce;
+    void composeNewLeadReply();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newLeadComposeNonce]);
+
+  const handleRunNewLead = async () => {
+    const text = newLeadText.trim();
+    if (!text) return;
+    setNewLeadError(null);
+    setNewLeadResult(null);
+    setNewLeadSavedId(null);
+    setNewLeadPhase('reading');
+    setLeadPasteText(text);
+    // Começa de um lead limpo para não herdar campos do lead anterior.
+    setInput((prev) => ({
+      ...INITIAL_LEAD_STATE,
+      dayOption1: prev.dayOption1,
+      dayOption2: prev.dayOption2,
+    }));
+    setPhotos([]);
+    setAnalysis(null);
+    const ok = await handleParseLead(text);
+    if (!ok) {
+      setNewLeadPhase('error');
+      setNewLeadError(
+        'Não consegui ler a mensagem. Confira o texto ou preencha os campos em "Mais detalhes".'
+      );
+      return;
+    }
+    if (/facebook|\bfb\b|instagram|\bmeta\b/i.test(text)) {
+      setInput((prev) => (prev.origin ? prev : { ...prev, origin: 'Facebook' }));
+    }
+    setNewLeadComposeNonce((n) => n + 1);
+  };
+
+  const handleRegenerateNewLead = () => {
+    setNewLeadComposeNonce((n) => n + 1);
+  };
+
+  const handleClearNewLead = () => {
+    setNewLeadText('');
+    setNewLeadResult(null);
+    setNewLeadError(null);
+    setNewLeadSavedId(null);
+    setNewLeadPhase('idle');
+  };
+
+  const handleSendNewLeadViaChat = (english: string) => {
+    if (!newLeadResult) return;
+    if (!newLeadSavedId) {
+      const id = saveLeadFromCalculator(false, {
+        english,
+        portuguese: newLeadResult.portuguese,
+        stage: newLeadResult.askPhotos ? 'Aguardando fotos' : 'Orçamento enviado',
+      });
+      if (!id) return;
+      setNewLeadSavedId(id);
+    }
+    handleSendQuoteViaChat(english);
   };
 
   const handleSaveToHistory = () => saveLeadFromCalculator(false);
@@ -1917,6 +2214,43 @@ export default function App() {
               openLeadId={openFacebookLeadId}
             />
 
+            <NewLeadFlowCard
+              text={newLeadText}
+              onChangeText={(value) => {
+                setNewLeadText(value);
+                setNewLeadError(null);
+              }}
+              phase={newLeadPhase}
+              errorPt={newLeadError || (newLeadPhase === 'error' ? parseLeadError : null)}
+              readSummaryPt={
+                parseSourceBadge
+                  ? `${parseSourceBadge}. ${parseLeadSummary ?? ''}`.trim()
+                  : parseLeadSummary
+              }
+              result={newLeadResult}
+              input={input}
+              onChangeInput={(updater) => {
+                setInput(updater);
+                setJustSaved(false);
+              }}
+              onRun={() => void handleRunNewLead()}
+              onRegenerate={handleRegenerateNewLead}
+              onClear={handleClearNewLead}
+              onChangeEnglish={(value) =>
+                setNewLeadResult((prev) => (prev ? { ...prev, english: value } : prev))
+              }
+              onApplyDirtLevel={(level) => {
+                setInput((prev) => ({ ...prev, houseCondition: level }));
+                setCustomPrimaryPrice(null);
+                setCustomRecurringPrice(null);
+                handleRegenerateNewLead();
+              }}
+              onSendViaChat={handleSendNewLeadViaChat}
+              chatBlockedReason={chatBlockedReason}
+              calendarConnected={calendarIntegration.connected}
+              onConnectCalendar={calendarIntegration.onSignIn}
+            />
+
             <QuickQuoteCard
               input={input}
               calc={calc}
@@ -1985,7 +2319,7 @@ export default function App() {
                     setLeadPasteText(value);
                     setParseLeadError(null);
                   }}
-                  onParse={handleParseLead}
+                  onParse={() => void handleParseLead()}
                   onClear={() => {
                     setLeadPasteText('');
                     setParseLeadError(null);

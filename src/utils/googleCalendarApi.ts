@@ -381,7 +381,7 @@ function parseDateKeyLocal(dateKey: string): Date | null {
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
 }
 
-function isSlotFreeOnDate(
+export function isSlotFreeOnDate(
   dateKey: string,
   startTime: string,
   durationHours: number,
