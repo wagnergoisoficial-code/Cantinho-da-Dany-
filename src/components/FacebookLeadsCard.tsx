@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Facebook, Loader2, RefreshCw, X, Zap } from 'lucide-react';
 import { FacebookLeadsState } from '../hooks/useFacebookLeads';
-import { FacebookLead, formatLeadAge } from '../utils/facebookLeads';
+import { cityFromZip, FacebookLead, formatLeadAge, stripLinks } from '../utils/facebookLeads';
 
 interface FacebookLeadsCardProps {
   state: FacebookLeadsState;
@@ -80,8 +80,8 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = ({ state, onO
 
       <ul className="space-y-2">
         {visible.map((lead) => {
-          const place = [lead.city, lead.zip].filter(Boolean).join(' ');
-          const details = lead.answers.map((a) => a.answer).filter(Boolean).join(' · ');
+          const place = [lead.city || cityFromZip(lead.zip), lead.zip].filter(Boolean).join(' ');
+          const details = lead.answers.map((a) => stripLinks(a.answer)).filter(Boolean).join(' · ');
           const isOpen = openLeadId === lead.id;
           return (
             <li
