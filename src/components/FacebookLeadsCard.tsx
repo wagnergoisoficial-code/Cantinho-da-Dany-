@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   CalendarCheck,
   CalendarX,
   Camera,
@@ -15,6 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { askNotificationPermission, notificationsSupported } from '../utils/newLeadAlert';
 import { FacebookLeadsState } from '../hooks/useFacebookLeads';
 import { LeadProposalsState } from '../hooks/useLeadProposals';
 import { cityFromZip, FacebookLead, formatLeadAge } from '../utils/facebookLeads';
@@ -48,6 +50,25 @@ interface FacebookLeadsCardProps {
 }
 
 const MAX_VISIBLE = 10;
+
+/** Botão para o navegador deixar mostrar "Lead novo" na tela (só aparece se ainda não pediu). */
+const EnableNotificationsButton: React.FC = () => {
+  const [permission, setPermission] = useState(() =>
+    notificationsSupported() ? Notification.permission : 'unsupported'
+  );
+  if (permission !== 'default') return null;
+  return (
+    <button
+      type="button"
+      onClick={async () => setPermission(await askNotificationPermission())}
+      title="Mostra um aviso na tela quando chegar lead novo (com o app aberto)"
+      className="inline-flex items-center gap-1 font-medium text-[#0B6273] hover:underline"
+    >
+      <Bell className="w-3.5 h-3.5" />
+      Ativar aviso
+    </button>
+  );
+};
 
 function useSmsWindow(): SmsWindowState {
   const [state, setState] = useState(() => smsWindowNow());
@@ -91,6 +112,7 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
       </p>
       <span className="flex items-center gap-3 text-xs text-slate-500">
         {lastFetchedAt && <span>Última busca: {minutesAgo(lastFetchedAt)}</span>}
+        <EnableNotificationsButton />
         <button
           type="button"
           onClick={() => void refresh(true)}
