@@ -566,9 +566,9 @@ function buildFollowUpStepPrompt(
 
   const map: Record<string, string> = {
     '0': `Etapa Dia 0: cumprimente pelo nome, responda em 1 frase focada exclusivamente no serviço específico deste lead para a casa dela, traga 1 argumento de valor não repetido e feche ${closingInstruction}`,
-    '2': `Etapa Dia 2: retomada curta e amigável focada exclusivamente no serviço específico deste lead, usando 1 argumento de valor permitido ainda não usado (ex.: o que a limpeza regular inclui ou mais de 2.000 limpezas em Connecticut) e ${closingInstruction}`,
-    '5': `Etapa Dia 5: mencione rapidamente o cuidado com a casa focado no serviço específico deste lead, usando 1 argumento de valor ainda não usado (ex.: mais de 2.000 limpezas em Connecticut) e ${closingInstruction}`,
-    '10': `Etapa Dia 10: última tentativa breve e educada focada no serviço específico deste lead, usando 1 argumento de valor ainda não usado e ${closingInstruction}`,
+    '2': `Seguimento Dia 1 (ela não respondeu ao orçamento de ontem): lembrete leve de 1 ou 2 frases, sem repetir o preço inteiro, sem cobrar resposta, focado no serviço deste lead, e ${closingInstruction}`,
+    '5': `Seguimento Dia 3 (ainda sem resposta): ângulo NOVO, ligado à dor provável dela (tempo, visita, mudança, confiança) ou a 1 argumento de valor ainda não usado, curto, e ${closingInstruction}`,
+    '10': `Seguimento Dia 7 (última tentativa): curta e educada, sem pressão, dizendo que é a última mensagem e que pode manter o pedido aberto para ela (ex.: "Happy to keep your request open."), e ${closingInstruction}`,
     hibernar: `Etapa Hibernar (retorno sazonal): contato breve pelo nome convidando para retomar o serviço específico na casa dela, com 1 argumento de valor e ${closingInstruction}`,
   };
   return map[stepKey] || map['0'];
