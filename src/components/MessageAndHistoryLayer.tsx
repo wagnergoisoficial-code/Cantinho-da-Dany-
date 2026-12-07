@@ -1,13 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkCheck,
   Check,
   Copy,
-  MessageCircle,
   MessageSquare,
   MessagesSquare,
-  Smartphone,
   Users,
 } from 'lucide-react';
 import {
@@ -16,7 +14,6 @@ import {
   PriceCalculationResult,
 } from '../types/pricing';
 import {
-  buildSmsLink,
   buildWhatsAppLink,
   copyTextToClipboard,
   useQuoteMessage,
@@ -30,6 +27,12 @@ import {
 import { checkNameMismatch } from '../utils/negotiationEngine';
 import { CalendarAvailabilityResult } from '../utils/googleCalendarApi';
 import { VISITA_AVULSA_LABELS } from '../data/defaultPricing';
+import {
+  normalizeSmsForCompare,
+  SMS_DELIVERY_LABELS,
+  smsDeliveryState,
+  SmsMessage,
+} from '../utils/smsInbox';
 
 interface MessageAndHistoryLayerProps {
   input: LeadInputState;
@@ -55,6 +58,8 @@ interface MessageAndHistoryLayerProps {
   onSendViaChat?: (text: string) => void;
   /** null = pode usar; texto = motivo para o botão ficar desligado. */
   chatBlockedReason?: string | null;
+  /** Última mensagem já enviada para este telefone (do Twilio), se houver. */
+  chatLastSent?: SmsMessage | null;
 }
 
 export const MessageAndHistoryLayer: React.FC<MessageAndHistoryLayerProps> = ({
@@ -75,10 +80,18 @@ export const MessageAndHistoryLayer: React.FC<MessageAndHistoryLayerProps> = ({
   teamWhatsAppNumbers = [],
   onSendViaChat,
   chatBlockedReason = null,
+  chatLastSent = null,
 }) => {
   const [copied, setCopied] = useState(false);
   const [teamIndex, setTeamIndex] = useState(0);
   const [previewLang, setPreviewLang] = useState<'en' | 'pt'>('en');
+  // Já existe envio para este número: o 1º clique só pede confirmação.
+  const [confirmResend, setConfirmResend] = useState(false);
+  useEffect(() => {
+    if (!confirmResend) return;
+    const t = window.setTimeout(() => setConfirmResend(false), 8000);
+    return () => window.clearTimeout(t);
+  }, [confirmResend]);
 
   const {
     calendarVerified,
@@ -119,32 +132,12 @@ export const MessageAndHistoryLayer: React.FC<MessageAndHistoryLayerProps> = ({
         calc.parsedSqFt ? ` · ${calc.parsedSqFt} sq ft` : ''
       }`;
 
-  const hasPhone = input.phone.replace(/\D/g, '').length > 0;
   const blockedTitle = copyBlocked
     ? [...missingFieldAlerts, ...allViolations].join(' · ')
     : undefined;
   const selectedTeamNumber =
     teamWhatsAppNumbers[Math.min(teamIndex, teamWhatsAppNumbers.length - 1)] ??
     '';
-  const linkProps = (href: string) =>
-    copyBlocked
-      ? {
-          'aria-disabled': true as const,
-          title: blockedTitle,
-          onClick: (e: React.MouseEvent) => e.preventDefault(),
-        }
-      : {
-          href,
-          target: href.startsWith('http') ? '_blank' : undefined,
-          rel: 'noopener noreferrer',
-        };
-  const linkClass = (enabled: string) =>
-    `inline-flex items-center justify-center gap-2 h-11 px-3 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap ${
-      copyBlocked
-        ? 'pointer-events-none bg-slate-200 text-slate-500 cursor-not-allowed'
-        : enabled
-    }`;
-
   const handleCopy = async () => {
     if (copyBlocked) return;
     await copyTextToClipboard(english);
@@ -373,47 +366,76 @@ export const MessageAndHistoryLayer: React.FC<MessageAndHistoryLayerProps> = ({
       {/* Ações principais */}
       <div className="space-y-2.5 pt-1">
         {/* Enviar pelo chat (número da empresa): a resposta cai em Conversas SMS */}
-        {onSendViaChat && (
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={() => onSendViaChat(english)}
-              disabled={copyBlocked || Boolean(chatBlockedReason)}
-              title={blockedTitle}
-              className="w-full inline-flex items-center justify-center gap-2 h-12 px-4 rounded-xl bg-[#0C232B] text-white text-sm font-semibold hover:bg-[#123844] disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors"
-            >
-              <MessagesSquare className="w-5 h-5" />
-              <span>Enviar pelo chat (número da empresa)</span>
-            </button>
-            <p className="text-xs text-slate-500">
-              {chatBlockedReason && !copyBlocked
-                ? chatBlockedReason
-                : 'Abre a conversa com o texto pronto. Você confere e clica em Enviar SMS. A resposta da cliente aparece em Conversas SMS.'}
-            </p>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <a
-            {...linkProps(buildWhatsAppLink(input.phone, english))}
-            className={linkClass('bg-[#25D366] text-white hover:bg-[#1EB656]')}
-          >
-            <MessageCircle className="w-4 h-4" />
-            <span>Enviar no WhatsApp</span>
-          </a>
-          <a
-            {...linkProps(buildSmsLink(input.phone, english))}
-            className={linkClass('border border-[#0B6273] text-[#0B6273] bg-white hover:bg-[#EAF4F6]')}
-          >
-            <Smartphone className="w-4 h-4" />
-            <span>Enviar por SMS do celular</span>
-          </a>
-        </div>
-        <p className="text-xs text-slate-500">
-          {hasPhone
-            ? `WhatsApp e SMS abrem para ${input.phone.trim()}.`
-            : 'Sem telefone no lead: o WhatsApp e o SMS vão pedir o contato.'}
-        </p>
+        {onSendViaChat && (() => {
+          const sentState = chatLastSent ? smsDeliveryState(chatLastSent.status) : null;
+          const sameAsSent =
+            Boolean(chatLastSent) &&
+            normalizeSmsForCompare(chatLastSent!.body) === normalizeSmsForCompare(english);
+          const sentWhen = chatLastSent
+            ? new Date(chatLastSent.at).toLocaleString('pt-BR', {
+                day: '2-digit',
+                month: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : '';
+          const handleChatClick = () => {
+            if (chatLastSent && !confirmResend) {
+              setConfirmResend(true);
+              return;
+            }
+            setConfirmResend(false);
+            onSendViaChat(english);
+          };
+          return (
+            <div className="space-y-1.5">
+              {chatLastSent && (
+                <div
+                  className={`rounded-lg border p-2.5 text-xs flex items-start gap-1.5 ${
+                    sentState === 'failed'
+                      ? 'border-rose-200 bg-rose-50 text-rose-800'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  }`}
+                >
+                  {sentState === 'failed' ? (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Check className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {sameAsSent ? 'Este orçamento já foi enviado' : 'Já existe mensagem enviada'} para este número
+                    em {sentWhen}
+                    {sentState && SMS_DELIVERY_LABELS[sentState] ? ` · ${SMS_DELIVERY_LABELS[sentState]}` : ''}.
+                    {sentState === 'failed' ? ' Pode tentar de novo.' : ''}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleChatClick}
+                disabled={copyBlocked || Boolean(chatBlockedReason)}
+                title={blockedTitle}
+                className={`w-full inline-flex items-center justify-center gap-2 h-12 px-4 rounded-xl text-white text-sm font-semibold disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors ${
+                  confirmResend ? 'bg-amber-600 hover:bg-amber-700' : 'bg-[#0C232B] hover:bg-[#123844]'
+                }`}
+              >
+                <MessagesSquare className="w-5 h-5" />
+                <span>
+                  {confirmResend
+                    ? 'Clique de novo para abrir e enviar outra'
+                    : chatLastSent
+                    ? 'Enviar outra mensagem pelo chat'
+                    : 'Enviar pelo chat (número da empresa)'}
+                </span>
+              </button>
+              <p className="text-xs text-slate-500">
+                {chatBlockedReason && !copyBlocked
+                  ? chatBlockedReason
+                  : 'Este botão só abre a conversa com o texto pronto (ainda não envia). Lá você clica em Enviar SMS e Confirmar. A resposta da cliente aparece em Conversas SMS.'}
+              </p>
+            </div>
+          );
+        })()}
 
         <button
           type="button"

@@ -1,9 +1,9 @@
+import { getCurrentOwnerOrders } from './claudeOrders';
 /**
  * Monta o pedido para /api/copilot-reply e registra no lead a resposta enviada.
  *
- * Compartilhado entre o "Espaço de conversa estratégica" (colar mensagem) e a
- * tela "Conversas SMS" (mensagens que chegam pelo Twilio), para que as duas
- * usem exatamente as mesmas regras do Copiloto (preço, concessão, agenda).
+ * Usado pela tela "Conversas SMS" (mensagens que chegam pelo Twilio) com as
+ * regras do Copiloto (preço, concessão, agenda).
  */
 import { FREQUENCY_LABELS, SERVICE_TYPE_LABELS } from '../data/defaultPricing';
 import {
@@ -81,6 +81,7 @@ export function buildCopilotRequestBody(input: CopilotRequestInput) {
       ? calendarAvailability?.verifiedSlots.map((s) => s.pt) ?? []
       : [],
     companyFacts: config.companyFacts,
+    ownerOrders: getCurrentOwnerOrders(),
     houseLabel: lead.effectiveHouseLabel || lead.houseLabel,
     serviceType: SERVICE_TYPE_LABELS[lead.serviceType],
     isRecurring: pricing.isRecurring,

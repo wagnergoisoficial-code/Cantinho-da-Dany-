@@ -36,6 +36,7 @@ import {
   isDayOffEvent,
 } from './smartSchedule';
 import { computeDeepCleanRangeMax } from './pricingEngine';
+import { getDayControls } from './claudeOrders';
 
 // ----------------------------------------------------------
 // 1. Duração do serviço
@@ -213,7 +214,10 @@ export function findLeadSlots(params: {
     if (list) list.push(evt);
     else byDay.set(key, [evt]);
   }
+  // Recados para o Claude: "Não pode" bloqueia o dia; "Pode" libera (até fim de semana).
+  const controls = getDayControls(events);
   const dayBlocked = (key: string) => {
+    if (controls.get(key)?.state === 'bloqueado') return true;
     const list = byDay.get(key) || [];
     if (list.some(isDayOffEvent)) return true;
     const timed = list.filter((e) => e.status !== 'cancelled' && e.start?.dateTime);
@@ -262,6 +266,15 @@ export function findLeadSlots(params: {
       distanceMiles: s.distanceMiles,
     });
   }
+  for (const [key, ctrl] of controls) {
+    if (ctrl.state !== 'liberado') continue;
+    push({
+      dateKey: key,
+      kind: 'livre',
+      whyPt: 'Dia liberado nos Recados para o Claude',
+      distanceMiles: null,
+    });
+  }
   for (const d of standard.dates) {
     push({
       dateKey: d.dateKey,
@@ -296,7 +309,8 @@ export function findLeadSlots(params: {
     const date = parseDateKey(c.dateKey);
     const diffDays = Math.round((date.getTime() - start.getTime()) / 86_400_000);
     if (diffDays < 1 || diffDays > 28) continue;
-    if (date.getDay() === 0 || isUsHoliday(date)) continue;
+    const liberado = controls.get(c.dateKey)?.state === 'liberado';
+    if (!liberado && (date.getDay() === 0 || isUsHoliday(date))) continue;
     if (dayBlocked(c.dateKey)) continue;
     const free = firstFreeStart(c.dateKey, durationHours, events);
     if (!free) continue;
