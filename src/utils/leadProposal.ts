@@ -257,6 +257,7 @@ export function buildLeadProposalFacts(params: {
   /** Vagas já oferecidas a outros leads (não oferecer de novo). */
   reservedSlotIds?: Set<string>;
   referenceDate?: Date;
+  slotAllowed?: (dateKey: string, startTime: string) => boolean;
 }): LeadProposalFacts {
   const { lead, config, bridge } = params;
   const reserved = params.reservedSlotIds ?? new Set<string>();
@@ -334,6 +335,7 @@ export function buildLeadProposalFacts(params: {
       durationHours,
       maxSlots: 8,
       referenceDate: params.referenceDate,
+      slotAllowed: params.slotAllowed,
     });
     if (found.status !== 'ok') {
       slots = found;

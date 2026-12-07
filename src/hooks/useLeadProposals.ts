@@ -74,8 +74,12 @@ export function useLeadProposals(params: {
   skipIds: Set<string>;
   config: PricingConfig;
   bridge: Bridge;
+  /** Recados para o Claude: períodos com "Não pode" não viram vaga. */
+  slotAllowed?: (dateKey: string, startTime: string) => boolean;
 }): LeadProposalsState {
   const { enabled, leads, skipIds, config, bridge } = params;
+  const slotAllowedRef = useRef(params.slotAllowed);
+  slotAllowedRef.current = params.slotAllowed;
   const [proposals, setProposals] = useState<Record<string, LeadProposal>>(() => loadProposals());
   const [generating, setGenerating] = useState<Set<string>>(new Set());
   const [waitedLong, setWaitedLong] = useState(false);
@@ -122,6 +126,7 @@ export function useLeadProposals(params: {
       config: configRef.current,
       bridge: bridgeRef.current,
       reservedSlotIds: reservedFor(lead.id),
+      slotAllowed: slotAllowedRef.current,
     });
     inFlight.current.set(
       lead.id,

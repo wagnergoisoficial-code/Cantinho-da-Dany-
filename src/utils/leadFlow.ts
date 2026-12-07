@@ -131,11 +131,13 @@ function parseDateKey(key: string): Date {
 function firstFreeStart(
   dateKey: string,
   durationHours: number,
-  events: GoogleCalendarEvent[]
+  events: GoogleCalendarEvent[],
+  slotAllowed?: (dateKey: string, startTime: string) => boolean
 ) {
   for (const start of START_TIMES) {
     const startHour = Number(start.time24.slice(0, 2));
     if (startHour + durationHours > WORKDAY_END_HOUR) continue;
+    if (slotAllowed && !slotAllowed(dateKey, start.time24)) continue;
     if (isSlotFreeOnDate(dateKey, start.time24, durationHours, events)) {
       return start;
     }
@@ -165,6 +167,8 @@ export function findLeadSlots(params: {
   durationHours: number;
   maxSlots?: number;
   referenceDate?: Date;
+  /** Recados para o Claude: Manhã/Tarde "Não pode" tira o horário. */
+  slotAllowed?: (dateKey: string, startTime: string) => boolean;
 }): LeadSlotsResult {
   const {
     bridge,
@@ -298,7 +302,7 @@ export function findLeadSlots(params: {
     if (diffDays < 1 || diffDays > 28) continue;
     if (date.getDay() === 0 || isUsHoliday(date)) continue;
     if (dayBlocked(c.dateKey)) continue;
-    const free = firstFreeStart(c.dateKey, durationHours, events);
+    const free = firstFreeStart(c.dateKey, durationHours, events, params.slotAllowed);
     if (!free) continue;
     slots.push({
       id: `${c.dateKey}T${free.time24}`,
