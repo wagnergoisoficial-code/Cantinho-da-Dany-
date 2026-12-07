@@ -15,6 +15,8 @@ import { formatOfficialCityName } from './cityFormatter';
 import { addDaysToDateString, getLocalDateString } from './negotiationEngine';
 
 export function buildNewLeadRecord(params: {
+  /** Id já pronto (lead do Facebook leva o ID da Meta). */
+  id?: string;
   input: LeadInputState;
   origin: LeadOrigin;
   calc: PriceCalculationResult;
@@ -52,7 +54,7 @@ export function buildNewLeadRecord(params: {
   };
 
   return {
-    id: `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: params.id || `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
     createdAt: nowIso,
     clientName: input.clientName.trim() || 'Lead sem nome',
     phone: input.phone.trim(),
