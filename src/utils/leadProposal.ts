@@ -16,6 +16,7 @@ import {
 import {
   FrequencyType,
   HouseTier,
+  LeadOrigin,
   LeadInputState,
   ParsedLeadPayload,
   PriceCalculationResult,
@@ -231,6 +232,14 @@ export function buildServiceLinePt(input: LeadInputState, calc: PriceCalculation
   } · ${calc.effectiveTier.label} · sujeira ${CONDITION_LABELS[input.houseCondition].toLowerCase()}`;
 }
 
+/** Origem do lead para o histórico (Facebook ou o site danycleanpro.com). */
+export function leadOriginFor(lead: FacebookLead): LeadOrigin {
+  if (lead.origin !== 'site') return 'Facebook';
+  if (lead.originLabel === 'Thumbtack') return 'Thumbtack';
+  if (lead.originLabel === 'Ligação') return 'Ligação';
+  return 'Site';
+}
+
 /** Vagas por lead na lista (cada vaga só é oferecida a um lead por vez). */
 export const SLOTS_PER_LEAD = 2;
 
@@ -255,8 +264,8 @@ export function buildLeadProposalFacts(params: {
     dayOption1: config.defaultDayOption1 || INITIAL_LEAD_STATE.dayOption1,
     dayOption2: config.defaultDayOption2 || INITIAL_LEAD_STATE.dayOption2,
     ...fields,
-    origin: 'Facebook',
-    adCode: extractAdCode(lead.adName),
+    origin: leadOriginFor(lead),
+    adCode: lead.origin === 'site' ? '' : extractAdCode(lead.adName),
     streetAddress: buildStreetAddress(lead),
   };
 

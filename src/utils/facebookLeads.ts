@@ -30,6 +30,10 @@ export interface FacebookLead {
   answers: FacebookLeadAnswer[];
   /** Caixa de consentimento para SMS no formulário (servidor antigo não manda). */
   consent?: { asked: boolean; accepted: boolean | null };
+  /** De onde veio: Facebook (padrão) ou o site danycleanpro.com. */
+  origin?: 'facebook' | 'site';
+  /** Nome curto da origem para o cartão (ex.: "Ligação", "SMS"). */
+  originLabel?: string;
 }
 
 export type FacebookLeadMark = 'aberto' | 'dispensado' | 'enviado';

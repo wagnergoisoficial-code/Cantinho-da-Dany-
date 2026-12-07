@@ -103,7 +103,7 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
         <Facebook className="w-4 h-4 text-[#1877F2]" />
-        Leads novos do Facebook
+        Leads novos
         {pending.length > 0 && (
           <span className="min-w-6 h-6 px-2 inline-flex items-center justify-center rounded-full bg-[#1877F2] text-white text-xs font-bold">
             {pending.length}
@@ -128,7 +128,7 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
 
   const errorBox = error && (
     <p role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-300 rounded-lg px-3 py-2">
-      Não consegui ler os leads do Facebook: {error}
+      Não consegui ler todos os leads: {error}
     </p>
   );
 
@@ -136,7 +136,7 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
     return (
       <section className="space-y-2 px-4 py-3 rounded-xl border border-slate-200 bg-white">
         {header}
-        {errorBox || <p className="text-xs text-slate-500">Nenhum lead novo. A lista confere a cada 2 minutos.</p>}
+        {errorBox || <p className="text-xs text-slate-500">Nenhum lead novo (Facebook e site). A lista confere a cada 2 minutos.</p>}
       </section>
     );
   }
@@ -145,7 +145,7 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
 
   return (
     <section
-      aria-label="Leads novos do Facebook"
+      aria-label="Leads novos do Facebook e do site"
       className="bg-white border-2 border-[#1877F2]/70 rounded-xl p-3 sm:p-5 space-y-3"
     >
       {header}
@@ -281,7 +281,16 @@ const LeadRow: React.FC<{
 
   const who = (
     <div className="min-w-0">
-      <p className="text-sm font-semibold text-slate-900">{lead.name || 'Sem nome'}</p>
+      <p className="flex items-center gap-2 text-sm font-semibold text-slate-900 min-w-0">
+        <span className="truncate">{lead.name || lead.phone || 'Sem nome'}</span>
+        <span
+          className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+            lead.origin === 'site' ? 'bg-emerald-50 text-emerald-800' : 'bg-[#1877F2]/10 text-[#1877F2]'
+          }`}
+        >
+          {lead.origin === 'site' ? `Site · ${lead.originLabel || 'Formulário'}` : 'Facebook'}
+        </span>
+      </p>
       <p className="text-xs text-slate-600">
         {[phone ? formatUsPhone(phone) : 'telefone inválido', place || 'cidade não informada', formatLeadAge(lead.createdAt)]
           .filter(Boolean)

@@ -20,6 +20,7 @@ import crypto from 'crypto';
 
 const GRAPH_BASE = (process.env.META_GRAPH_API_BASE_URL || 'https://graph.facebook.com').replace(/\/+$/, '');
 const DEFAULT_LOOKBACK_DAYS = 14;
+const DEFAULT_META_PAGE_ID = '466854713179419';
 const MAX_LOOKBACK_DAYS = 90;
 const MAX_FORMS = 40;
 const CACHE_MS = 60_000;
@@ -50,7 +51,11 @@ export interface FacebookLeadDto {
    * Caixas de consentimento do formulário (custom_disclaimer_responses).
    * asked=false: o formulário não tem caixa; accepted=false: tem e a pessoa não marcou.
    */
-  consent: { asked: boolean; accepted: boolean | null };
+  consent?: { asked: boolean; accepted: boolean | null };
+  /** De onde veio: Facebook (padrão) ou o site danycleanpro.com. */
+  origin?: 'facebook' | 'site';
+  /** Nome curto da origem para o cartão (ex.: "Ligação", "SMS"). */
+  originLabel?: string;
 }
 
 interface GraphFieldData {
@@ -88,7 +93,9 @@ export class MetaApiError extends Error {
 
 export function getMetaConfig() {
   const token = (process.env.META_PAGE_ACCESS_TOKEN || '').trim();
-  const pageId = (process.env.META_PAGE_ID || '').trim();
+  // ID da Página Dany Clean Pro (público). O AI Studio aceita poucos segredos,
+  // então o ID fica como padrão aqui e META_PAGE_ID só serve para trocar.
+  const pageId = (process.env.META_PAGE_ID || DEFAULT_META_PAGE_ID).trim();
   const appSecret = (process.env.META_APP_SECRET || '').trim();
   const rawVersion = (process.env.META_GRAPH_VERSION || '').trim();
   const version = /^v\d+\.\d+$/.test(rawVersion) ? rawVersion : 'v26.0';
