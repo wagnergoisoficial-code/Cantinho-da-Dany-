@@ -6,14 +6,15 @@
 // a chave errada, os leads do Facebook continuam aparecendo normalmente.
 //
 // Variáveis de ambiente:
-//   SITE_LEADS_FEED_KEY  a mesma chave que está no Netlify como LEADS_FEED_KEY.
-//                        Se não existir, usa LEAD_ALERT_KEY (o AI Studio só
-//                        guarda 10 secrets, então dá para reaproveitar).
+//   SITE_LEADS_FEED_KEY  opcional, a mesma chave do Netlify (LEADS_FEED_KEY).
+//                        Sem ela, a chave é derivada do TWILIO_AUTH_TOKEN, que
+//                        o site também tem (mesma conta Twilio). Nada a colar.
 //   SITE_LEADS_FEED_URL  opcional, padrão https://danycleanpro.com/api/leads-feed
 //
 // Sem "parameter properties", enum ou namespace: o servidor publicado roda com
 // `node server.ts` (só remove tipos) e essa sintaxe derruba o app.
 
+import crypto from 'crypto';
 import type { FacebookLeadDto, FacebookLeadAnswer } from './facebookLeads.ts';
 
 const DEFAULT_FEED_URL = 'https://danycleanpro.com/api/leads-feed';
@@ -39,7 +40,14 @@ interface SiteLeadRow {
 }
 
 export function getSiteLeadsConfig() {
-  const key = (process.env.SITE_LEADS_FEED_KEY || process.env.LEAD_ALERT_KEY || '').trim();
+  const explicit = (process.env.SITE_LEADS_FEED_KEY || '').trim();
+  const twilioToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
+  // Mesma conta Twilio no site e na calculadora: a chave sai do token, e
+  // ninguém precisa colar nada no Netlify.
+  const derived = twilioToken
+    ? crypto.createHmac('sha256', twilioToken).update('dany-leads-feed-v1').digest('hex')
+    : '';
+  const key = explicit || derived || (process.env.LEAD_ALERT_KEY || '').trim();
   const url = (process.env.SITE_LEADS_FEED_URL || DEFAULT_FEED_URL).trim();
   return { configured: Boolean(key), key, url };
 }
