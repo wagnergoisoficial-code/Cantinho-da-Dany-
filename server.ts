@@ -21,9 +21,27 @@ import {
   getMetaConfig,
   loadFacebookLeads,
 } from './server/facebookLeads.ts';
+import { clearSiteLeadsCache, loadSiteLeads } from './server/siteLeads.ts';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import crypto from 'crypto';
+import {
+  CalendarReconnectNeededError,
+  connectCalendarWithCode,
+  disconnectCalendar,
+  getCalendarAccessToken,
+  getCalendarConnectionStatus,
+  getCalendarOAuthClientId,
+  initCalendarOAuth,
+} from './server/googleCalendarOAuth.ts';
+import { getFirestore } from 'firebase-admin/firestore';
+import {
+  createFirestoreStore,
+  getLeadAlertConfig,
+  isValidAlertKey,
+  runLeadAlertCheck,
+  sendLeadAlertTest,
+} from './server/leadAlerts.ts';
 
 dotenv.config();
 
@@ -47,13 +65,17 @@ const firebaseAppletConfigPath = path.resolve(
 );
 const firebaseAppletConfig = JSON.parse(
   fs.readFileSync(firebaseAppletConfigPath, 'utf8')
-) as { projectId: string; firestoreDatabaseId?: string };
+) as { projectId: string; firestoreDatabaseId?: string; oAuthClientId?: string };
 
 const firebaseAdminApp =
   getApps().length > 0
     ? getApp()
     : initializeApp({ projectId: firebaseAppletConfig.projectId });
 const adminAuth = getAuth(firebaseAdminApp);
+initCalendarOAuth(firebaseAdminApp, {
+  clientId: firebaseAppletConfig.oAuthClientId || '',
+  firestoreDatabaseId: firebaseAppletConfig.firestoreDatabaseId,
+});
 
 const DEFAULT_ALLOWED_EMAILS = [
   'wagnergoisoficial@gmail.com',
@@ -2116,6 +2138,14 @@ function normalizeUsPhone(raw: unknown): string {
   return '';
 }
 
+// Mesma regra de src/utils/testLead.ts: (xxx) 555-0100 a 555-0199 é faixa
+// fictícia dos EUA, usada pelo lead de TESTE. Nunca manda SMS para ela.
+function isTestPhone(raw: string): boolean {
+  const digits = raw.replace(/\D/g, '');
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  return ten.length === 10 && /^\d{3}55501\d{2}$/.test(ten);
+}
+
 function smsKeyword(body: string): string {
   return (body || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
 }
@@ -2125,7 +2155,9 @@ function getTwilioConfig() {
   const authToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
   const apiKeySid = (process.env.TWILIO_API_KEY_SID || '').trim();
   const apiKeySecret = (process.env.TWILIO_API_KEY_SECRET || '').trim();
-  const phoneNumber = normalizeUsPhone(process.env.TWILIO_PHONE_NUMBER || '');
+  // Número do Twilio da empresa (público, é quem manda os SMS). O AI Studio
+  // aceita poucos segredos, então fica como padrão; TWILIO_PHONE_NUMBER troca.
+  const phoneNumber = normalizeUsPhone(process.env.TWILIO_PHONE_NUMBER || '+12183575938');
   const messagingServiceSid = (process.env.TWILIO_MESSAGING_SERVICE_SID || '').trim();
   const useApiKey = Boolean(apiKeySid && apiKeySecret);
   const missing: string[] = [];
@@ -2441,6 +2473,10 @@ app.post('/api/sms/send', requireApiAuth, async (req: AuthenticatedRequest, res)
   if (!to || to === cfg.phoneNumber) {
     return res.status(400).json({ error: 'Número da cliente inválido.' });
   }
+  // Faixa 555-0100 a 555-0199 é fictícia (lead de TESTE): nunca chama o Twilio.
+  if (isTestPhone(to)) {
+    return res.status(400).json({ error: 'Lead de TESTE: número fictício, o SMS NÃO foi enviado.', testLead: true });
+  }
   const text = typeof body.body === 'string' ? body.body.replace(/\r\n/g, '\n').trim() : '';
   if (!text) {
     return res.status(400).json({ error: 'A mensagem está vazia.' });
@@ -2503,21 +2539,180 @@ app.get('/api/facebook-leads/status', requireApiAuth, (_req, res) => {
   return res.json({ configured: cfg.configured, missing: cfg.missing, hasPageId: Boolean(cfg.pageId) });
 });
 
+// Os leads do site (danycleanpro.com) entram na mesma lista: um CRM só.
 app.get('/api/facebook-leads', requireApiAuth, async (req, res) => {
   const cfg = getMetaConfig();
+  const force = req.query.refresh === '1';
+  const days = Number(req.query.days) || undefined;
+  if (force) {
+    clearFacebookLeadsCache();
+    clearSiteLeadsCache();
+  }
+  const sitePromise = loadSiteLeads({ days, force });
   if (!cfg.configured) {
-    return res.json({ configured: false, missing: cfg.missing, leads: [] });
+    const site = await sitePromise;
+    if (!site.configured) return res.json({ configured: false, missing: cfg.missing, leads: [] });
+    return res.json({
+      configured: true,
+      missing: cfg.missing,
+      leads: site.leads,
+      siteError: site.error,
+      fetchedAt: new Date().toISOString(),
+    });
   }
   try {
-    const force = req.query.refresh === '1';
-    if (force) clearFacebookLeadsCache();
-    const days = Number(req.query.days) || undefined;
-    const result = await loadFacebookLeads({ days, force });
-    return res.json({ configured: true, missing: [], ...result, fetchedAt: new Date().toISOString() });
+    const [result, site] = await Promise.all([loadFacebookLeads({ days, force }), sitePromise]);
+    const leads = [...result.leads, ...site.leads].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return res.json({
+      configured: true,
+      missing: [],
+      ...result,
+      leads,
+      siteError: site.error,
+      fetchedAt: new Date().toISOString(),
+    });
   } catch (err) {
     const info = describeMetaError(err);
     console.error('Erro ao ler leads do Facebook:', info.message);
+    const site = await sitePromise;
+    // Facebook com problema não esconde os leads do site.
+    if (site.leads.length > 0) {
+      return res.json({
+        configured: true,
+        missing: [],
+        leads: site.leads,
+        error: info.message,
+        siteError: site.error,
+        fetchedAt: new Date().toISOString(),
+      });
+    }
     return res.status(info.status).json({ error: info.message });
+  }
+});
+
+// Aviso de LEAD NOVO por SMS para o dono (nunca para a cliente). Quem chama é
+// o verificador do GitHub Actions a cada ~5 min, com a chave LEAD_ALERT_KEY.
+// A resposta só traz contagens: o log do GitHub é público.
+const leadAlertStore = createFirestoreStore(() => {
+  // Sem credencial do Google (fora do Cloud Run) o Firestore derruba o processo
+  // com um erro que não dá para capturar: aí usa só a memória.
+  const hasGoogleCredentials = Boolean(
+    process.env.K_SERVICE || process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.FIRESTORE_EMULATOR_HOST
+  );
+  if (!hasGoogleCredentials) return null;
+  try {
+    const dbId = (firebaseAppletConfig.firestoreDatabaseId || '').trim();
+    return dbId && dbId !== '(default)' ? getFirestore(firebaseAdminApp, dbId) : getFirestore(firebaseAdminApp);
+  } catch {
+    return null;
+  }
+});
+
+async function sendOwnerAlertSms(to: string, text: string) {
+  const cfg = getTwilioConfig();
+  const form: Record<string, string> = { To: to, Body: text.slice(0, SMS_MAX_BODY_CHARS) };
+  if (cfg.messagingServiceSid) form.MessagingServiceSid = cfg.messagingServiceSid;
+  else form.From = cfg.phoneNumber;
+  await twilioRequest<TwilioMessageResource>(`/2010-04-01/Accounts/${cfg.accountSid}/Messages.json`, {
+    method: 'POST',
+    form,
+  });
+}
+
+app.post('/api/lead-alerts/check', async (req, res) => {
+  const alertCfg = getLeadAlertConfig(normalizeUsPhone);
+  if (!alertCfg.key || !isValidAlertKey(alertCfg.key, req.get('x-lead-alert-key'))) {
+    return res.status(401).json({ error: 'Chave inválida.' });
+  }
+  const twilioCfg = getTwilioConfig();
+  const metaCfg = getMetaConfig();
+  const missing = [...alertCfg.missing, ...twilioCfg.missing, ...metaCfg.missing];
+  if (missing.length > 0) {
+    return res.status(503).json({ error: `Aviso de lead não configurado. Falta: ${missing.join(', ')}.` });
+  }
+  // Nunca avisar o próprio número do Twilio.
+  const phones = alertCfg.phones.filter((p) => p !== twilioCfg.phoneNumber);
+  try {
+    if (req.query.test === '1') {
+      const test = await sendLeadAlertTest({ phones, sendSms: sendOwnerAlertSms });
+      return res.json({ ok: true, test: true, phones: phones.length, ...test });
+    }
+    const result = await runLeadAlertCheck({
+      phones,
+      sendSms: sendOwnerAlertSms,
+      store: leadAlertStore,
+      loadLeads: async () => (await loadFacebookLeads({ days: 1, force: true })).leads,
+    });
+    return res.json({ ok: true, phones: phones.length, ...result });
+  } catch (err) {
+    const info = describeMetaError(err);
+    console.error('Aviso de lead: erro na verificação:', info.message);
+    return res.status(info.status).json({ error: info.message });
+  }
+});
+
+// ==========================================================
+// Agenda do Google sempre conectada (refresh token só no servidor)
+// ==========================================================
+app.get('/api/calendar/status', requireApiAuth, async (_req, res) => {
+  try {
+    const status = await getCalendarConnectionStatus();
+    return res.json({ ...status, clientId: status.configured ? getCalendarOAuthClientId() : '' });
+  } catch (err) {
+    console.error('Erro ao ler status da agenda:', err);
+    return res.json({ configured: false, connected: false, calendarEmail: null, connectedAt: null, clientId: '' });
+  }
+});
+
+app.post('/api/calendar/connect', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!code || code.length > 2048) {
+    return res.status(400).json({ error: 'Código do Google ausente.' });
+  }
+  const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : null;
+  try {
+    const token = await connectCalendarWithCode(code, {
+      connectedByEmail: req.authenticatedUser?.email || '',
+      origin: originHeader,
+    });
+    return res.json({
+      accessToken: token.accessToken,
+      expiresAt: token.expiresAt,
+      calendarEmail: token.calendarEmail,
+    });
+  } catch (err) {
+    console.error('Erro ao conectar agenda:', err instanceof Error ? err.message : err);
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Não foi possível conectar a agenda.',
+    });
+  }
+});
+
+app.post('/api/calendar/token', requireApiAuth, async (req, res) => {
+  try {
+    const token = await getCalendarAccessToken(req.body?.force === true);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      accessToken: token.accessToken,
+      expiresAt: token.expiresAt,
+      calendarEmail: token.calendarEmail,
+    });
+  } catch (err) {
+    if (err instanceof CalendarReconnectNeededError) {
+      return res.status(409).json({ reconnect: true, error: err.message });
+    }
+    console.error('Erro ao renovar token da agenda:', err instanceof Error ? err.message : err);
+    return res.status(503).json({ error: 'Não foi possível renovar o acesso à agenda agora.' });
+  }
+});
+
+app.post('/api/calendar/disconnect', requireApiAuth, async (_req, res) => {
+  try {
+    await disconnectCalendar();
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Erro ao desconectar agenda:', err);
+    return res.status(500).json({ error: 'Não foi possível desconectar a agenda.' });
   }
 });
 

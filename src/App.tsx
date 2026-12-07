@@ -39,13 +39,14 @@ import { SmsInboxView } from './components/SmsInboxView';
 import { useSmsInbox } from './hooks/useSmsInbox';
 import { useFacebookLeads } from './hooks/useFacebookLeads';
 import { FacebookLeadsCard } from './components/FacebookLeadsCard';
+import { isTestLead } from './utils/testLead';
 import {
   buildLeadTextForParser,
   buildStreetAddress,
   extractAdCode,
   FacebookLead,
 } from './utils/facebookLeads';
-import { buildFirstSmsDraft, normalizeUsPhone, SmsChatDraft } from './utils/smsInbox';
+import { buildFirstSmsDraft, lastOutbound, normalizeUsPhone, SmsChatDraft } from './utils/smsInbox';
 import {
   AiPhotoAnalysis,
   FrequencyType,
@@ -96,7 +97,9 @@ import {
   googleCalendarLogout,
   googleCalendarSignIn,
   googleCalendarSignInViaFirebase,
+  getPermanentCalendarEmail,
   initGoogleCalendarAuth,
+  restoreServerCalendarToken,
 } from './utils/googleCalendarAuth';
 import { resolveDateOptionsForCity } from './utils/dateOptions';
 import {
@@ -547,6 +550,8 @@ export default function App() {
         ) {
           lastLoadedCalendarTokenRef.current = null;
           clearGoogleCalendarAccessToken();
+          // Conexão permanente: pede um token novo ao servidor (sem janela).
+          void restoreServerCalendarToken({ force: true });
           setCalendarToken(null);
           setCalendars([]);
           setCalendarEvents([]);
@@ -576,7 +581,9 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = initGoogleCalendarAuth(
       (user, token) => {
-        setCalendarUserEmail(user.email || user.displayName || null);
+        setCalendarUserEmail(
+          getPermanentCalendarEmail() || user.email || user.displayName || null
+        );
         setCalendarToken(token);
         if (lastLoadedCalendarTokenRef.current !== token) {
           void loadCalendarData(token, undefined, {
@@ -681,6 +688,8 @@ export default function App() {
           err instanceof GoogleCalendarPermissionError
         ) {
           clearGoogleCalendarAccessToken();
+          // Conexão permanente: pede um token novo ao servidor (sem janela).
+          void restoreServerCalendarToken({ force: true });
           setCalendarToken(null);
           setCalendars([]);
           setCalendarEvents([]);
@@ -726,6 +735,8 @@ export default function App() {
           err instanceof GoogleCalendarPermissionError
         ) {
           clearGoogleCalendarAccessToken();
+          // Conexão permanente: pede um token novo ao servidor (sem janela).
+          void restoreServerCalendarToken({ force: true });
           setCalendarToken(null);
           setCalendars([]);
           setCalendarEvents([]);
@@ -762,6 +773,8 @@ export default function App() {
           err instanceof GoogleCalendarPermissionError
         ) {
           clearGoogleCalendarAccessToken();
+          // Conexão permanente: pede um token novo ao servidor (sem janela).
+          void restoreServerCalendarToken({ force: true });
           setCalendarToken(null);
           setCalendars([]);
           setCalendarEvents([]);
@@ -1167,8 +1180,17 @@ export default function App() {
     applyParsedLeadPayload(payload, 'Lido em 0,1 s');
     setInput((prev) => ({
       ...prev,
-      origin: 'Facebook',
-      adCode: extractAdCode(lead.adName),
+      // Lead de teste não entra como origem de verdade (não conta nos números).
+      origin: isTestLead(lead)
+        ? ''
+        : lead.origin === 'site'
+          ? lead.originLabel === 'Thumbtack'
+            ? 'Thumbtack'
+            : lead.originLabel === 'Ligação'
+              ? 'Ligação'
+              : 'Site'
+          : 'Facebook',
+      adCode: lead.origin === 'site' ? '' : extractAdCode(lead.adName),
       streetAddress: buildStreetAddress(lead),
     }));
     setLeadPasteText(text);
@@ -2053,6 +2075,7 @@ export default function App() {
                   teamWhatsAppNumbers={config.teamWhatsAppNumbers}
                   onSendViaChat={handleSendQuoteViaChat}
                   chatBlockedReason={chatBlockedReason}
+                  chatLastSent={lastOutbound(quotePhoneThread)}
                 />
               </div>
             </div>
