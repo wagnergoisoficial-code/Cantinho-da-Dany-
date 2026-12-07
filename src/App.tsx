@@ -43,13 +43,14 @@ import { useSmsInbox } from './hooks/useSmsInbox';
 import { useFacebookLeads } from './hooks/useFacebookLeads';
 import { FacebookLeadsCard } from './components/FacebookLeadsCard';
 import { useLeadProposals } from './hooks/useLeadProposals';
+import { isTestLead } from './utils/testLead';
 import {
   buildLeadTextForParser,
   buildStreetAddress,
   extractAdCode,
   FacebookLead,
 } from './utils/facebookLeads';
-import { buildFirstSmsDraft, normalizeUsPhone, SmsChatDraft } from './utils/smsInbox';
+import { buildFirstSmsDraft, lastOutbound, normalizeUsPhone, SmsChatDraft } from './utils/smsInbox';
 import {
   AiPhotoAnalysis,
   FrequencyType,
@@ -1129,8 +1130,10 @@ export default function App() {
     applyParsedLeadPayload(payload, 'Lido em 0,1 s');
     setInput((prev) => ({
       ...prev,
-      origin:
-        lead.origin === 'site'
+      // Lead de teste não entra como origem de verdade (não conta nos números).
+      origin: isTestLead(lead)
+        ? ''
+        : lead.origin === 'site'
           ? lead.originLabel === 'Thumbtack'
             ? 'Thumbtack'
             : lead.originLabel === 'Ligação'
@@ -2412,6 +2415,7 @@ export default function App() {
                   teamWhatsAppNumbers={config.teamWhatsAppNumbers}
                   onSendViaChat={handleSendQuoteViaChat}
                   chatBlockedReason={chatBlockedReason}
+                  chatLastSent={lastOutbound(quotePhoneThread)}
                 />
               </div>
             </div>

@@ -8,12 +8,14 @@ import {
   Clock,
   DollarSign,
   Facebook,
+  FlaskConical,
   Loader2,
   MessagesSquare,
   RefreshCw,
   Send,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { askNotificationPermission, notificationsSupported } from '../utils/newLeadAlert';
@@ -21,6 +23,7 @@ import { FacebookLeadsState } from '../hooks/useFacebookLeads';
 import { LeadProposalsState } from '../hooks/useLeadProposals';
 import { cityFromZip, FacebookLead, formatLeadAge } from '../utils/facebookLeads';
 import { LeadProposal } from '../utils/leadProposal';
+import { isTestLead } from '../utils/testLead';
 import {
   buildFirstSmsDraft,
   formatUsPhone,
@@ -50,6 +53,19 @@ interface FacebookLeadsCardProps {
 }
 
 const MAX_VISIBLE = 10;
+
+/** Cria um lead fictício só neste aparelho, para treinar o fluxo. */
+const CreateTestLeadButton: React.FC<{ onCreate: () => void }> = ({ onCreate }) => (
+  <button
+    type="button"
+    onClick={onCreate}
+    title="Cria o lead fictício 'Teste Cliente' só neste aparelho. Nenhum SMS é enviado para ele."
+    className="inline-flex items-center gap-1 font-medium text-amber-700 hover:underline"
+  >
+    <FlaskConical className="w-3.5 h-3.5" />
+    Lead de teste
+  </button>
+);
 
 /** Botão para o navegador deixar mostrar "Lead novo" na tela (só aparece se ainda não pediu). */
 const EnableNotificationsButton: React.FC = () => {
@@ -97,7 +113,7 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
   const threadByPhone = useMemo(() => new Map(threads.map((t) => [t.phone, t])), [threads]);
 
   // Ainda não ligado no servidor: não ocupa espaço na tela da Dani.
-  if (configured !== true) return null;
+  if (configured !== true && !pending.some(isTestLead)) return null;
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -112,6 +128,7 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
       </p>
       <span className="flex items-center gap-3 text-xs text-slate-500">
         {lastFetchedAt && <span>Última busca: {minutesAgo(lastFetchedAt)}</span>}
+        <CreateTestLeadButton onCreate={state.createTestLead} />
         <EnableNotificationsButton />
         <button
           type="button"
@@ -226,6 +243,7 @@ const LeadRow: React.FC<{
     : null;
   const alreadyMessaged = Boolean(lastOut);
   const consent = lead.consent;
+  const isTest = isTestLead(lead);
 
   const violations = useMemo(() => {
     if (!proposal) return [];
@@ -235,7 +253,9 @@ const LeadRow: React.FC<{
     return Array.from(new Set([...en.violations, ...pt]));
   }, [proposal]);
 
-  const blockedReason: string | null = !parent.smsReady
+  const blockedReason: string | null = isTest
+    ? 'Lead de teste: o envio de SMS fica bloqueado (nenhuma mensagem sai).'
+    : !parent.smsReady
     ? 'O chat SMS ainda não está ligado no servidor (Twilio).'
     : !phone
     ? 'Telefone inválido. Ajuste na calculadora.'
@@ -267,7 +287,17 @@ const LeadRow: React.FC<{
     }
   };
 
-  const dismiss = (
+  const dismiss = isTest ? (
+    <button
+      type="button"
+      onClick={parent.state.removeTestLead}
+      aria-label="Apagar lead de teste"
+      title="Apagar lead de teste"
+      className="shrink-0 p-1.5 rounded-md text-amber-700 hover:text-red-700 hover:bg-amber-100"
+    >
+      <Trash2 className="w-4 h-4" />
+    </button>
+  ) : (
     <button
       type="button"
       onClick={() => parent.state.mark(lead.id, 'dispensado')}
@@ -283,20 +313,31 @@ const LeadRow: React.FC<{
     <div className="min-w-0">
       <p className="flex items-center gap-2 text-sm font-semibold text-slate-900 min-w-0">
         <span className="truncate">{lead.name || lead.phone || 'Sem nome'}</span>
-        <span
-          className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-            lead.origin === 'site' ? 'bg-emerald-50 text-emerald-800' : 'bg-[#1877F2]/10 text-[#1877F2]'
-          }`}
-        >
-          {lead.origin === 'site' ? `Site · ${lead.originLabel || 'Formulário'}` : 'Facebook'}
-        </span>
+        {isTest ? (
+          <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-200 text-amber-900">
+            TESTE
+          </span>
+        ) : (
+          <span
+            className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+              lead.origin === 'site' ? 'bg-emerald-50 text-emerald-800' : 'bg-[#1877F2]/10 text-[#1877F2]'
+            }`}
+          >
+            {lead.origin === 'site' ? `Site · ${lead.originLabel || 'Formulário'}` : 'Facebook'}
+          </span>
+        )}
       </p>
       <p className="text-xs text-slate-600">
         {[phone ? formatUsPhone(phone) : 'telefone inválido', place || 'cidade não informada', formatLeadAge(lead.createdAt)]
           .filter(Boolean)
           .join(' · ')}
       </p>
-      {(lead.adName || lead.formName) && (
+      {isTest && (
+        <p className="text-[11px] font-medium text-amber-800">
+          Lead fictício, só neste aparelho. Nenhum SMS é enviado para ele.
+        </p>
+      )}
+      {!isTest && (lead.adName || lead.formName) && (
         <p className="text-[11px] text-slate-400 truncate">Anúncio: {lead.adName || lead.formName}</p>
       )}
     </div>
@@ -336,7 +377,11 @@ const LeadRow: React.FC<{
   const chosen = proposal ? proposal.slots.slots.filter((s) => proposal.chosenSlotIds.includes(s.id)) : [];
 
   return (
-    <li className="rounded-xl border border-slate-200 p-3 sm:p-4 space-y-2">
+    <li
+      className={`rounded-xl border p-3 sm:p-4 space-y-2 ${
+        isTest ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200'
+      }`}
+    >
       <div className="flex items-start justify-between gap-2">
         {who}
         {dismiss}

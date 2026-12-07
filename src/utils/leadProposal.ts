@@ -44,6 +44,7 @@ import {
   buildStreetAddress,
   extractAdCode,
 } from './facebookLeads';
+import { isTestLead } from './testLead';
 
 /** Campos que a leitura do lead conseguiu preencher (vazio = não informado). */
 export function leadInputFromParsed(
@@ -233,7 +234,9 @@ export function buildServiceLinePt(input: LeadInputState, calc: PriceCalculation
 }
 
 /** Origem do lead para o histórico (Facebook ou o site danycleanpro.com). */
-export function leadOriginFor(lead: FacebookLead): LeadOrigin {
+export function leadOriginFor(lead: FacebookLead): LeadOrigin | '' {
+  // Lead de teste não entra como origem de verdade (não conta nos números).
+  if (isTestLead(lead)) return '';
   if (lead.origin !== 'site') return 'Facebook';
   if (lead.originLabel === 'Thumbtack') return 'Thumbtack';
   if (lead.originLabel === 'Ligação') return 'Ligação';
