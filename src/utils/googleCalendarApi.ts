@@ -405,7 +405,7 @@ function isAllowMarkerTitle(summary: string | undefined): boolean {
   return /\b(liberad[oa]|claude pode)\b/.test(t);
 }
 
-function isSlotFreeOnDate(
+export function isSlotFreeOnDate(
   dateKey: string,
   startTime: string,
   durationHours: number,
