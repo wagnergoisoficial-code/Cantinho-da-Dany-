@@ -2064,7 +2064,9 @@ export default function App() {
               proposalDateKeys={calculatorProposalDates.map((d) => d.dateKey)}
               footerHint='Os dias marcados "Na mensagem" já vão na proposta para a cliente. Nada é marcado na agenda sozinho: quando a cliente confirmar, salve o lead e clique em "Agendar limpeza" na aba Leads.'
             />
+            </CalcCard>
 
+            <CalcCard tone="azul">
             <ClaudeOrdersPanel
               calendarConnected={calendarIntegration.connected}
               controls={claudeDayControls}
