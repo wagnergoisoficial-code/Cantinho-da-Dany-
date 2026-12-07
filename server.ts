@@ -525,6 +525,8 @@ interface LeadReplyRequestBody {
   missingPt?: string[];
   /** Pergunta sugerida em inglês para o que falta. */
   missingQuestionEn?: string;
+  /** Recados para o Claude: dias bloqueados/liberados e recado do Wagner/Dani. */
+  ownerOrders?: string;
 }
 
 const EN_WEEKDAY_RE = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi;
@@ -654,6 +656,8 @@ app.post('/api/lead-reply', requireApiAuth, async (req, res) => {
       photosRequired
         ? `FOTOS: OBRIGATÓRIO pedir fotos (${photoReasons.join(', ') || 'primeira limpeza'}). Peça como frase afirmativa, sem ponto de interrogação, ex.: "Please text me 2 or 3 photos of the kitchen and bathrooms so I can confirm the exact price, no need to tidy up first." askPhotos = true.`
         : 'FOTOS: só peça fotos se o texto do lead indicar sujeira fora do comum, casa muito grande ou algo incerto. Se pedir, use frase afirmativa (sem "?") e askPhotos = true.',
+      '',
+      ...buildOwnerOrdersPromptBlock(sanitizeOwnerOrders(body.ownerOrders)),
       '',
       'ESTRUTURA DA MENSAGEM:',
       `1) Cumprimente pelo primeiro nome${firstName ? ` (${firstName})` : ''} e diga que é a Dani da Dany Clean Pro, citando um detalhe concreto do pedido dela.`,
@@ -837,6 +841,8 @@ interface NegotiationMessageRequestBody {
   verifiedSlotsEn?: string[];
   verifiedSlotsPt?: string[];
   companyFacts?: string;
+  /** Recados para o Claude: dias bloqueados/liberados e recado do Wagner/Dani. */
+  ownerOrders?: string;
   previousOutboundMessages?: string[];
   concession?: {
     type: string;
@@ -1006,6 +1012,28 @@ function matchesUnapprovedPromise(text: string): boolean {
 
 function matchesUnverifiedAvailability(text: string): boolean {
   return UNVERIFIED_AVAILABILITY_PATTERNS.some((rx) => rx.test(text));
+}
+
+/** Recados do Wagner/Dani (dias "Não pode"/"Pode" e recado escrito). */
+function sanitizeOwnerOrders(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((l) => l.replace(/[ \t]{2,}/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 1500);
+}
+
+function buildOwnerOrdersPromptBlock(orders: string): string[] {
+  if (!orders) return [];
+  return [
+    '',
+    'ORDENS DO WAGNER E DA DANI (OS DONOS — OBEDEÇA SEMPRE; VALEM MAIS QUE QUALQUER SUGESTÃO DE DIA ACIMA OU ABAIXO):',
+    orders,
+    '- Se a cliente pedir um dia bloqueado, diga com educação que esse dia não está disponível e ofereça outro. Nunca confirme agendamento sozinho.',
+  ];
 }
 
 function sanitizeCompanyFactsForPrompt(rawFacts: string): string {
@@ -1402,6 +1430,7 @@ app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) =
       '',
       'FATOS DA EMPRESA (ÚNICA FONTE VERDADEIRA — PROIBIDO INVENTAR QUALQUER SERVIÇO, NÚMERO OU POLÍTICA FORA DAQUI):',
       companyFacts,
+      ...buildOwnerOrdersPromptBlock(sanitizeOwnerOrders(body.ownerOrders)),
       '',
       'DADOS DO LEAD (JÁ SABEMOS — NUNCA PERGUNTE DE NOVO):',
       `- Nome: ${firstName || 'não informado'} (nome completo: ${clientName || 'não informado'})`,
@@ -1705,6 +1734,7 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       '',
       'FATOS DA EMPRESA (ÚNICA FONTE VERDADEIRA — A IA SÓ PODE AFIRMAR O QUE ESTÁ AQUI; NUNCA INVENTE SERVIÇO, NÚMERO OU POLÍTICA):',
       companyFacts,
+      ...buildOwnerOrdersPromptBlock(sanitizeOwnerOrders(body.ownerOrders)),
       '',
       transcriptLines.length > 0
         ? `HISTÓRICO CRONOLÓGICO DA CONVERSA ATÉ AGORA:\n${transcriptLines.join('\n')}`

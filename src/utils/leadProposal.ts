@@ -45,6 +45,7 @@ import {
   extractAdCode,
 } from './facebookLeads';
 import { isTestLead } from './testLead';
+import { getCurrentOwnerOrders } from './claudeOrders';
 
 /** Campos que a leitura do lead conseguiu preencher (vazio = não informado). */
 export function leadInputFromParsed(
@@ -419,6 +420,7 @@ export function buildLeadReplyRequestBody(facts: LeadProposalFacts, config: Pric
     priceKnown: facts.priceKnown,
     missingPt: facts.missingPt,
     missingQuestionEn: facts.missingQuestionEn,
+    ownerOrders: getCurrentOwnerOrders(),
   };
 }
 
