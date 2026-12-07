@@ -30,6 +30,7 @@ import { AuthGate } from './components/AuthGate';
 import { CalendarView } from './components/CalendarView';
 import { DashboardAndHistoryView } from './components/DashboardAndHistoryView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import CalcCard from './components/CalcCard';
 import { LeadInputLayer } from './components/LeadInputLayer';
 import { LeadMessageParserBox } from './components/LeadMessageParserBox';
 import { MessageAndHistoryLayer } from './components/MessageAndHistoryLayer';
@@ -2343,7 +2344,8 @@ export default function App() {
             scopeLabel="a Calculadora"
             onResetScope={() => setActiveTab('calculadora')}
           >
-            <div className="space-y-5 sm:space-y-6">
+            <div className="calc-easy space-y-7 sm:space-y-8">
+            <CalcCard tone="laranja">
             <FacebookLeadsCard
               state={facebookLeads}
               proposals={leadProposals}
@@ -2355,7 +2357,9 @@ export default function App() {
               onAdjust={handleOpenFacebookLead}
               onOpenConversation={handleOpenSmsConversation}
             />
+            </CalcCard>
 
+            <CalcCard tone="petroleo">
             <div id="novo-lead" className="scroll-mt-4">
             <NewLeadFlowCard
               text={newLeadText}
@@ -2394,7 +2398,9 @@ export default function App() {
               onConnectCalendar={calendarIntegration.onSignIn}
             />
             </div>
+            </CalcCard>
 
+            <CalcCard tone="roxo">
             <SmartScheduleSuggestions
               leadCity={input.city}
               leadZip={input.zipCode}
@@ -2407,7 +2413,9 @@ export default function App() {
               proposalDateKeys={calculatorProposalDates.map((d) => d.dateKey)}
               footerHint='Os dias marcados "Na mensagem" já vão na proposta para a cliente. Nada é marcado na agenda sozinho: quando a cliente confirmar, salve o lead e clique em "Agendar limpeza" na aba Leads.'
             />
+            </CalcCard>
 
+            <CalcCard tone="azul">
             <ClaudeOrdersPanel
               calendarConnected={calendarIntegration.connected}
               controls={claudeDayControls}
@@ -2417,13 +2425,15 @@ export default function App() {
               recado={claudeRecado}
               onSaveRecado={handleSaveClaudeRecado}
             />
+            </CalcCard>
 
             <div
               id="maisDetalhes"
-              className="grid grid-cols-1 xl:grid-cols-12 gap-5 sm:gap-6 items-start"
+              className="grid grid-cols-1 xl:grid-cols-12 gap-7 sm:gap-8 items-start"
             >
               {/* Coluna esquerda: entrada de dados e análise de fotos */}
-              <div className="xl:col-span-7 space-y-5 sm:space-y-6 min-w-0">
+              <div className="xl:col-span-7 space-y-7 sm:space-y-8 min-w-0">
+                <CalcCard tone="rosa">
                 <section
                   id="leadAvulsoCard"
                   className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5"
@@ -2530,7 +2540,9 @@ export default function App() {
                     )}
                   </div>
                 </section>
+                </CalcCard>
 
+                <CalcCard tone="amarelo">
                 <PhotoAnalysisLayer
                   photos={photos}
                   analysis={analysis}
@@ -2542,10 +2554,12 @@ export default function App() {
                     setInput((prev) => ({ ...prev, houseCondition: estado }))
                   }
                 />
+                </CalcCard>
               </div>
 
               {/* Coluna direita fixa (sticky no desktop): resumo do orçamento + proposta pronta */}
-              <div className="xl:col-span-5 xl:sticky xl:top-[84px] space-y-5 sm:space-y-6 min-w-0">
+              <div className="xl:col-span-5 xl:sticky xl:top-[84px] space-y-7 sm:space-y-8 min-w-0">
+                <CalcCard tone="verde">
                 <PricingEngineLayer
                   calc={calc}
                   serviceType={input.serviceType}
@@ -2576,7 +2590,9 @@ export default function App() {
                   }}
                   onResetRecurringToTable={() => setCustomRecurringPrice(null)}
                 />
+                </CalcCard>
 
+                <CalcCard tone="indigo">
                 <MessageAndHistoryLayer
                   input={input}
                   calc={calc}
@@ -2607,6 +2623,7 @@ export default function App() {
                   chatBlockedReason={chatBlockedReason}
                   chatLastSent={lastOutbound(quotePhoneThread)}
                 />
+                </CalcCard>
               </div>
             </div>
             </div>

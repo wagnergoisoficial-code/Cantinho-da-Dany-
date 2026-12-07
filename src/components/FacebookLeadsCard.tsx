@@ -117,8 +117,8 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-        <Facebook className="w-4 h-4 text-[#1877F2]" />
+      <p className="calc-card-title flex items-center gap-2 text-sm font-semibold text-slate-900">
+        <Facebook className="w-5 h-5 text-[#1877F2]" />
         Leads novos
         {pending.length > 0 && (
           <span className="min-w-6 h-6 px-2 inline-flex items-center justify-center rounded-full bg-[#1877F2] text-white text-xs font-bold">
@@ -153,7 +153,7 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = (props) => {
     return (
       <section className="space-y-2 px-4 py-3 rounded-xl border border-slate-200 bg-white">
         {header}
-        {errorBox || <p className="text-xs text-slate-500">Nenhum lead novo (Facebook e site). A lista confere a cada 2 minutos.</p>}
+        {errorBox || <p className="text-xs text-slate-500">Nenhum agora (Facebook e site). A lista confere a cada 2 minutos.</p>}
       </section>
     );
   }
