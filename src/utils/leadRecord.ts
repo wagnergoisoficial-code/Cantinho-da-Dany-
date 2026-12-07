@@ -88,7 +88,7 @@ export function buildNewLeadRecord(params: {
     objection: null,
     concession: null,
     followUpStep: 2,
-    nextFollowUpDate: addDaysToDateString(today, 2),
+    nextFollowUpDate: addDaysToDateString(today, 1),
     firstOutboundAt: nowIso,
     firstInboundAt: null,
     lastOutboundAt: nowIso,
