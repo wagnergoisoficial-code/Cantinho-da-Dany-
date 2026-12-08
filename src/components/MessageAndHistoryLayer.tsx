@@ -224,8 +224,8 @@ export const MessageAndHistoryLayer: React.FC<MessageAndHistoryLayerProps> = ({
       {/* Opções de data */}
       {input.serviceType === 'deep_clean' ? (
         <div className="p-3 rounded-xl bg-[#EAF4F6]/70 border border-[#0B6273]/20 text-xs text-slate-700">
-          <strong>Deep cleaning:</strong> envia a faixa de preço e pede 3 fotos
-          ou vídeo curto sem oferecer datas. Ao salvar, entra em{' '}
+          <strong>Deep cleaning:</strong> envia a faixa de preço como &ldquo;first
+          cleaning&rdquo; e pede de 2 a 4 fotos sem julgamento (ou uma visita), sem oferecer datas. Ao salvar, entra em{' '}
           <strong>Aguardando fotos</strong>.
         </div>
       ) : resolvedCityDates.isFixedCityDay ? (

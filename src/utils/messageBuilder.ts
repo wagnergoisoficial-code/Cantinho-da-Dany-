@@ -185,8 +185,8 @@ export function buildQuoteMessages(
   const originEn = formatOriginEn(input.origin);
   const originPt = formatOriginPt(input.origin);
 
-  const firstSentenceEn = `Hi ${nameDisplay}, this is Dani from Dany Clean Pro. You requested a cleaning quote ${originEn}.`;
-  const firstSentencePt = `${greetingPt} aqui é a Dani da Dany Clean Pro. Você pediu um orçamento de limpeza ${originPt}.`;
+  const firstSentenceEn = `Hi ${nameDisplay}, this is Dany from Dany Clean Pro. You requested a cleaning quote ${originEn}.`;
+  const firstSentencePt = `${greetingPt} aqui é a Dany da Dany Clean Pro. Você pediu um orçamento de limpeza ${originPt}.`;
 
   const bedrooms = getBedroomCount(
     calc.effectiveTier.id,
@@ -277,7 +277,7 @@ export function buildQuoteMessages(
       `${firstSentenceEn}\n\n${homeScopeEn}, ${serviceEn} is $${finalPrimaryPrice}${promoTagEn}.${proofEn} ${closingFullEn}`,
       `${firstSentenceEn}\n\n${homeScopeEn}, ${serviceEn} is $${finalPrimaryPrice}${promoTagEn}.${proofEn} ${closingMediumEn}`,
       `${firstSentenceEn}\n\n${homeScopeEn}, ${serviceEn} is $${finalPrimaryPrice}.${proofEn} ${closingCompactEn}`,
-      `Hi ${nameDisplay}, Dani from Dany Clean Pro here. ${homeScopeEn}, ${serviceEn} is $${finalPrimaryPrice}. ${closingCompactEn}`,
+      `Hi ${nameDisplay}, Dany from Dany Clean Pro here. ${homeScopeEn}, ${serviceEn} is $${finalPrimaryPrice}. ${closingCompactEn}`,
     ]);
 
     const portuguese = `${firstSentencePt}\n\n${homeScopePt}, o serviço de ${servicePt} fica $${finalPrimaryPrice}${promoTagPt}.${proofPt} ${closingPt}`;
@@ -316,7 +316,7 @@ export function buildQuoteMessages(
           `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning $${finalPrimaryPrice}${promoTagEn}, monthly $${recurringAmount}, ${biweeklyShortEn}.${proofEn} ${closingMediumEn}`,
           `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning is $${finalPrimaryPrice}${promoTagEn}, monthly $${recurringAmount}, ${biweeklyShortEn}.${proofEn} ${closingCompactEn}`,
           `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning $${finalPrimaryPrice}, monthly $${recurringAmount}, ${biweeklyShortEn}.${proofEn} ${closingCompactEn}`,
-          `Hi ${nameDisplay}, Dani from Dany Clean Pro here. ${bedrooms}-bedroom home${inCityEn}: first cleaning $${finalPrimaryPrice}, monthly $${recurringAmount}, ${biweeklyShortEn}. ${closingCompactEn}`,
+          `Hi ${nameDisplay}, Dany from Dany Clean Pro here. ${bedrooms}-bedroom home${inCityEn}: first cleaning $${finalPrimaryPrice}, monthly $${recurringAmount}, ${biweeklyShortEn}. ${closingCompactEn}`,
         ]);
 
         const portuguese = `${firstSentencePt}\n\n${homeScopePt}, sua primeira limpeza${extrasLinePt} fica $${finalPrimaryPrice}${promoTagPt} e as visitas mensais ficam $${recurringAmount}, ${biweeklyClausePt}.${proofPt} ${closingPt}`;
@@ -348,7 +348,7 @@ export function buildQuoteMessages(
         `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning${extrasCompactClause} is $${finalPrimaryPrice}${promoTagEn} and ${recurringPhraseShortEn}.${proofEn} ${closingMediumEn}`,
         `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning is $${finalPrimaryPrice}${promoTagEn} and ${recurringPhraseShortEn}.${proofEn} ${closingCompactEn}`,
         `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning $${finalPrimaryPrice}, ${recurringPhraseShortEn}.${proofEn} ${closingCompactEn}`,
-        `Hi ${nameDisplay}, Dani from Dany Clean Pro here. ${bedrooms}-bedroom home${inCityEn}: first cleaning $${finalPrimaryPrice}, ${recurringPhraseShortEn}. ${closingCompactEn}`,
+        `Hi ${nameDisplay}, Dany from Dany Clean Pro here. ${bedrooms}-bedroom home${inCityEn}: first cleaning $${finalPrimaryPrice}, ${recurringPhraseShortEn}. ${closingCompactEn}`,
       ]);
 
       const portuguese = `${firstSentencePt}\n\n${homeScopePt}, sua primeira limpeza${extrasLinePt} fica $${finalPrimaryPrice}${promoTagPt} e a manutenção ${freqPt} fica $${recurringAmount} por visita.${proofPt} ${closingPt}`;
@@ -373,18 +373,19 @@ export function buildQuoteMessages(
       rangeMin,
       computeDeepCleanRangeMax(rangeMin, deepCleanRangeMarginPercent)
     );
-    const deepIntroEn = `Hi ${nameDisplay}, this is Dani from Dany Clean Pro. You requested a deep cleaning quote ${originEn}.`;
-    const deepIntroPt = `${greetingPt} aqui é a Dani da Dany Clean Pro. Você pediu um orçamento de deep cleaning ${originPt}.`;
-    const deepScopeEn = `For your ${bedrooms}-bedroom home it's usually $${rangeMin} to $${rangeMax}${promoTagEn}.`;
+    // Regra do Wagner (08/12): nunca "deep clean" para a cliente, sempre "first cleaning";
+    // limpeza pesada só em faixa de preço, o valor exato vem depois das fotos ou da visita.
+    const deepIntroEn = `Hi ${nameDisplay}, this is Dany from Dany Clean Pro. You requested a cleaning quote ${originEn}.`;
+    const deepIntroPt = `${greetingPt} aqui é a Dany da Dany Clean Pro. Você pediu um orçamento de limpeza ${originPt}.`;
+    const deepScopeEn = `For your ${bedrooms}-bedroom home, the first cleaning is usually $${rangeMin} to $${rangeMax}${promoTagEn}.`;
 
     const english = pickWithinWordLimit([
-      `${deepIntroEn}\n\n${deepScopeEn} For an exact price, could you text me 3 photos or a short video of the kitchen, main bathroom and living room? No need to tidy up first. If you'd rather, I can stop by.`,
-      `${deepIntroEn}\n\n${deepScopeEn} For an exact price, could you text me 3 photos or a video of the kitchen, main bathroom and living room? No need to tidy up first. If you'd rather, I can stop by.`,
-      `${deepIntroEn}\n\n${deepScopeEn} For an exact price, could you text me 3 photos or a video of the kitchen, main bathroom and living room? No need to tidy up first. Or I can stop by.`,
-      `${deepIntroEn}\n\n${deepScopeEn} For an exact price, send 3 photos or a video of the kitchen, main bath and living room? No need to tidy first. Or I can stop by.`,
+      `${deepIntroEn}\n\n${deepScopeEn} Could you text me 2 to 4 photos of the kitchen, bathroom and living room? Send it just as it is, no need to tidy up. We've seen it all. It's only so we can give you an exact price. If you'd rather, I can stop by.`,
+      `${deepIntroEn}\n\n${deepScopeEn} Could you text me 2 to 4 photos, just as it is? No need to tidy up, we've seen it all. It's only for an exact price. Or I can stop by.`,
+      `${deepIntroEn}\n\n${deepScopeEn} Could you send 2 to 4 photos of the kitchen and bathroom, just as it is? It's only for an exact price. Or I can stop by.`,
     ]);
 
-    const portuguese = `${deepIntroPt}\n\nPara sua casa de ${bedrooms} ${bedroomWordPt} geralmente fica de $${rangeMin} a $${rangeMax}${promoTagPt}. Para fechar o valor exato, pode me enviar 3 fotos ou um vídeo curto da cozinha, banheiro principal e sala? Não precisa arrumar antes. Se preferir, posso passar aí.`;
+    const portuguese = `${deepIntroPt}\n\nPara sua casa de ${bedrooms} ${bedroomWordPt} geralmente fica de $${rangeMin} a $${rangeMax}${promoTagPt} na primeira limpeza. Pode me mandar de 2 a 4 fotos da cozinha, banheiro e sala? Manda do jeito que está, não precisa arrumar. A gente já viu de tudo. É só para te passar o preço exato. Se preferir, posso passar aí.`;
 
     return { english, portuguese };
   }
@@ -399,7 +400,7 @@ export function buildQuoteMessages(
       `${firstSentenceEn}\n\n${homeScopeEn}, move-in and move-out cleaning is $${finalPrimaryPrice}${promoTagEn} (includes oven, fridge, cabinets, windows${addonsEn}).${proofEn} ${closingFullEn}`,
       `${firstSentenceEn}\n\n${homeScopeEn}, move-in and move-out is $${finalPrimaryPrice}${promoTagEn} (oven, fridge, cabinets, windows included).${proofEn} ${closingMediumEn}`,
       `${firstSentenceEn}\n\n${homeScopeEn}, move-in and move-out is $${finalPrimaryPrice} (oven, fridge, cabinets, windows).${proofEn} ${closingCompactEn}`,
-      `Hi ${nameDisplay}, Dani from Dany Clean Pro here. ${bedrooms}-bedroom move-in or move-out cleaning${inCityEn} is $${finalPrimaryPrice} (oven, fridge, cabinets, windows). ${closingCompactEn}`,
+      `Hi ${nameDisplay}, Dany from Dany Clean Pro here. ${bedrooms}-bedroom move-in or move-out cleaning${inCityEn} is $${finalPrimaryPrice} (oven, fridge, cabinets, windows). ${closingCompactEn}`,
     ]);
 
     const portuguese = `${firstSentencePt}\n\n${homeScopePt}, a limpeza move-in e move-out fica $${finalPrimaryPrice}${promoTagPt}, já incluindo forno, geladeira, armários e janelas por dentro.${addonsPt}${proofPt} ${closingPt}`;
@@ -419,7 +420,7 @@ export function buildQuoteMessages(
     `${firstSentenceEn}\n\n${homeScopeEn}, your cleaning total${extrasFullClause} is $${finalPrimaryPrice}${promoTagEn}.${proofEn} ${closingFullEn}`,
     `${firstSentenceEn}\n\n${homeScopeEn}, your cleaning total${extrasCompactClause} is $${finalPrimaryPrice}${promoTagEn}.${proofEn} ${closingMediumEn}`,
     `${firstSentenceEn}\n\n${homeScopeEn}, cleaning is $${finalPrimaryPrice}.${proofEn} ${closingCompactEn}`,
-    `Hi ${nameDisplay}, Dani from Dany Clean Pro here. ${bedrooms}-bedroom cleaning${inCityEn} is $${finalPrimaryPrice}. ${closingCompactEn}`,
+    `Hi ${nameDisplay}, Dany from Dany Clean Pro here. ${bedrooms}-bedroom cleaning${inCityEn} is $${finalPrimaryPrice}. ${closingCompactEn}`,
   ]);
 
   const portuguese = `${firstSentencePt}\n\n${homeScopePt}, sua limpeza${extrasPtClause} fica $${finalPrimaryPrice}${promoTagPt}.${proofPt} ${closingPt}`;

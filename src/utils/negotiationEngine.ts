@@ -476,8 +476,20 @@ export function validateNegotiationCompliance(
     violations.push('Use apenas uma única pergunta no final da mensagem.');
   }
 
-  if (/\b(licensed|insured|bonded|background[-\s]?checked)\b/i.test(englishMessage)) {
-    violations.push('Contém termo proibido (licensed / insured / bonded / background-checked).');
+  if (/\b(licensed|insured|bonded|background[-\s]?check(ed|s)?)\b/i.test(englishMessage)) {
+    violations.push('Contém termo proibido (licensed, insured, bonded ou background-checked).');
+  }
+
+  if (/\b(always\s+)?in\s+uniforms?\b|\buniformed\b/i.test(englishMessage)) {
+    violations.push('Não escreva "always in uniform".');
+  }
+
+  if (/\bdeep[-\s]?clean(ing|s|ed)?\b/i.test(englishMessage)) {
+    violations.push('Não escreva "deep clean". Para a primeira limpeza, escreva "first cleaning".');
+  }
+
+  if (/\b(this\s+is|from|i'm|i\s+am)\s+Dani\b|\bDani\s+(from|here)\b/i.test(englishMessage)) {
+    violations.push('O nome é Dany, com Y.');
   }
 
   if (/\b\d+\s*\+?\s*(reviews?|stars?|years?(\s+of\s+experience)?)\b/i.test(englishMessage)) {
@@ -489,19 +501,19 @@ export function validateNegotiationCompliance(
   }
 
   if (
-    /\b(i\s+clean\s+every\s+home\s+myself|personally\s+clean|clean\s+it\s+myself|dany\s+cleans?\s+every)\b/i.test(
+    /\b(i\s+clean\s+(every|your)\s+(home|house)\s+myself|personally\s+clean|clean\s+it\s+myself|dany\s+cleans?\s+every)\b/i.test(
       englishMessage
     )
   ) {
-    violations.push('Evite prometer que a Dani limpa pessoalmente todas as casas.');
+    violations.push('Não diga que a Dany limpa pessoalmente. Escreva "my team, trained by me".');
   }
 
   if (
-    /\b(same\s+(trusted\s+)?(person|team|cleaner)|never\s+a\s+stranger)\b/i.test(
+    /\b(same\s+(trusted\s+)?(person|team|cleaners?|crew|lady)|never\s+a\s+stranger)\b/i.test(
       englishMessage
     )
   ) {
-    violations.push('Evite prometer a mesma pessoa ou mesma equipe em toda visita.');
+    violations.push('Não prometa a mesma pessoa ou equipe. Fale do mesmo padrão em toda limpeza.');
   }
 
   if (
