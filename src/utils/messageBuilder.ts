@@ -347,15 +347,15 @@ export function buildQuoteMessages(
     if (input.frequency === 'mensal') {
       const biweeklyOption =
         calc.biweeklyTablePrice ?? calc.effectiveTier.quinzenal;
-      const biweeklyLongEn = `or $${biweeklyOption} a visit if you'd like it every two weeks`;
+      const biweeklyLongEn = `or $${biweeklyOption} a visit every other week`;
       const biweeklyShortEn = `or $${biweeklyOption} every other week`;
       const biweeklyClausePt = `ou $${biweeklyOption} por visita se preferir a cada duas semanas`;
 
       if (recurringAmount !== null) {
         const english = pick([
-          `${firstSentenceEn}\n\n${homeScopeEn}, your first cleaning${extrasFullClause} is $${finalPrimaryPrice}${promoTagEn} and monthly visits are $${recurringAmount}, ${biweeklyLongEn}.${giftEn}${proofEn} ${closingFullEn}`,
-          `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning${extrasCompactClause} is $${finalPrimaryPrice}${promoTagEn} and monthly is $${recurringAmount}, ${biweeklyLongEn}.${giftEn}${proofEn} ${closingMediumEn}`,
-          `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning $${finalPrimaryPrice}${promoTagEn}, monthly $${recurringAmount}, ${biweeklyShortEn}.${giftEn}${proofEn} ${closingMediumEn}`,
+          `${firstSentenceEn}\n\n${homeScopeEn}, your first cleaning${extrasFullClause} is $${finalPrimaryPrice}${promoTagEn} and after that it's $${recurringAmount} once a month, ${biweeklyLongEn}.${giftEn}${proofEn} ${closingFullEn}`,
+          `${firstSentenceEn}\n\n${homeScopeEn}, your first cleaning${extrasCompactClause} is $${finalPrimaryPrice}${promoTagEn}, then $${recurringAmount} a month, ${biweeklyLongEn}.${giftEn}${proofEn} ${closingMediumEn}`,
+          `${firstSentenceEn}\n\n${homeScopeEn}, the first cleaning is $${finalPrimaryPrice}${promoTagEn}, then $${recurringAmount} a month or $${biweeklyOption} every other week.${giftEn}${proofEn} ${closingMediumEn}`,
           `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning is $${finalPrimaryPrice}${promoTagEn}, monthly $${recurringAmount}, ${biweeklyShortEn}.${giftEn}${proofEn} ${closingCompactEn}`,
           `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning $${finalPrimaryPrice}, monthly $${recurringAmount}, ${biweeklyShortEn}.${giftEn}${proofEn} ${closingCompactEn}`,
           `Hi ${nameDisplay}, Dany from Dany Clean Pro here. ${bedrooms}-bedroom home${inCityEn}: first cleaning $${finalPrimaryPrice}, monthly $${recurringAmount}, ${biweeklyShortEn}. ${closingCompactEn}`,
