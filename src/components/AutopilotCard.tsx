@@ -526,6 +526,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
           const contact = isMessenger ? 'Messenger' : item.phone ? formatUsPhone(item.phone) : item.email || '';
           const who = item.leadName ? `${item.leadName} · ${contact}` : contact;
           const emailReady = Boolean(gmail.status?.connected && settings?.emailFooterAddress);
+          const smsBlockedByHour = Boolean(state && !state.withinWindow);
           const canEmail = isDraft && item.kind === 'first' && Boolean(item.email) && !item.emailSentAt;
           return (
             <div key={item.id} className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4 space-y-2 shadow-sm">
@@ -595,7 +596,12 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                       <Mail className="w-4 h-4" /> Enviar e-mail
                     </button>
                   ))}
-                {isDraft && item.phone &&
+                {isDraft && item.phone && smsBlockedByHour && (
+                  <span className="text-xs font-semibold text-amber-800 self-center">
+                    Fora do horário (9h às 20h, seg a sáb): fica guardada, envie a partir das 9h.
+                  </span>
+                )}
+                {isDraft && item.phone && !smsBlockedByHour &&
                   (confirmingId === item.id ? (
                     <button
                       type="button"

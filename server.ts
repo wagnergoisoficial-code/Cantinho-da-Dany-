@@ -3390,6 +3390,13 @@ app.post('/api/autopilot/items/:id', requireApiAuth, async (req: AuthenticatedRe
       if (body.humanConfirmed !== true) {
         return res.status(400).json({ error: 'O envio precisa ser confirmado por uma pessoa.' });
       }
+      // Lei de CT: mensagem de venda só das 9h às 20h (seg a sáb), também com o clique da Dany.
+      if (!isWithinSendingWindow(now)) {
+        return res.status(409).json({
+          error: 'Fora do horário (9h às 20h, segunda a sábado). A mensagem fica guardada aqui: envie a partir das 9h.',
+          outsideWindow: true,
+        });
+      }
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       const { result: claimed } = await autopilotStore.update(day, (s) => {
         const it = s.items[id];
