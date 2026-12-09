@@ -50,6 +50,40 @@ import {
 } from './server/googleCalendarOAuth.ts';
 import { getFirestore } from 'firebase-admin/firestore';
 import {
+  buildPromotionRule,
+  pickPromotionForLead,
+  promotionAlreadyMentioned,
+  sanitizePromotions,
+  promotionProblems,
+  ctDateString,
+  MAX_PROMOTIONS,
+  type PromotionConfig,
+} from './server/promotionRules.ts';
+import { createPromotionsStore } from './server/promotionsStore.ts';
+import { runAutopilotTick, type AutopilotDeps, type DraftResult } from './server/autopilot.ts';
+import { applyFirstOffers, sanitizeFirstOffers, withOptOutNotice } from './server/autopilotFirst.ts';
+import { buildEmailFromSms, emailFooterProblem, FIRST_EMAIL_SUBJECT } from './server/emailRules.ts';
+import {
+  connectGmailWithCode,
+  disconnectGmail,
+  getGmailStatus,
+  GmailReconnectNeededError,
+  sendGmail,
+} from './server/gmailSender.ts';
+import {
+  buildConversationTurns,
+  isWithinSendingWindow,
+  type AutoDecision,
+  type AutoThread,
+} from './server/autopilotRules.ts';
+import {
+  createAutopilotStore,
+  sanitizeSettings as sanitizeAutopilotSettings,
+  MAX_CONTEXT_LEADS,
+  type AutopilotContext,
+  type LeadContextEntry,
+} from './server/autopilotStore.ts';
+import {
   buildCrmEvent,
   createMetaCrmStore,
   describeMetaCrmError,
@@ -528,9 +562,11 @@ interface NegotiationMessageRequestBody {
   verifiedSlotsEn?: string[];
   verifiedSlotsPt?: string[];
   companyFacts?: string;
-  /** Recados para o Claude: dias bloqueados/liberados e recado do Wagner/Dani. */
+  /** Recados para o Claude: dias bloqueados/liberados e recado do Wagner/Dany. */
   ownerOrders?: string;
   previousOutboundMessages?: string[];
+  /** Data em que o lead chegou (ISO). Decide se a promoção ativa vale para o lead. */
+  leadCreatedAt?: string;
   concession?: {
     type: string;
     description: string;
@@ -597,17 +633,20 @@ function buildProhibitedCopyRules(
   return [
     'Tom 100% humano de mensagem de celular (SMS/WhatsApp): inglês americano natural, frases curtas, contrações (I\'m, you\'re, it\'s, you\'d, we\'ll), educado e direto.',
     'Texto corrido em 1 ou 2 parágrafos curtos. PROIBIDO usar listas ou marcadores.',
-    'PROIBIDO listar serviços ou extras não solicitados pela cliente (nunca mencione Airbnb, escritório, loja, pós-obra, organização, move-in/out, deep clean, forno, geladeira, armários, janelas ou roupa de cama se a cliente não perguntou por isso).',
+    'PROIBIDO listar serviços ou extras não solicitados pela cliente (nunca mencione Airbnb, escritório, loja, pós-obra, organização, move-in/out, deep clean, forno, geladeira, armários, janelas ou roupa de cama se a cliente não perguntou por isso). Única exceção: a PROMOÇÃO ATIVA das Configurações, só quando a regra da promoção abaixo autorizar.',
     'PROIBIDO nas mensagens em inglês e na tradução em português: asterisco (*), travessão (— e –), marcadores (•), reticências (... ou …), hashtags (#), emojis e negrito (** ou __).',
     'Use APENAS pontuação normal de celular: ponto (.), vírgula (,), ponto de interrogação (?) e no máximo UM ponto de exclamação (!) na mensagem inteira.',
     'Máximo 60 palavras e UMA ÚNICA pergunta no final da mensagem.',
     availabilityRule,
     'PROIBIDO usar frases robóticas como: "I hope this finds you well", "certainly", "I\'d be delighted", "please don\'t hesitate".',
-    'PROIBIDO escrever: licensed, insured, bonded, background-checked, número de avaliações (ex: "50 reviews"), anos de experiência, "up to", "até X%".',
+    'PROIBIDO escrever: licensed, insured, bonded, background-checked, "always in uniform", número de avaliações (ex: "50 reviews"), anos de experiência, "up to", "até X%".',
+    'PROIBIDO escrever "deep clean" ou "deep cleaning": para a primeira limpeza escreva "first cleaning". PROIBIDO dar preço fechado de limpeza pesada sem fotos ou visita.',
+    'O nome é sempre "Dany", com Y. PROIBIDO escrever "Dani".',
     'PROIBIDO prometer retornar gratuitamente / sem cobrar em até 24 horas (ex.: "within 24 hours, I\'ll come back to fix it at no extra charge", "voltamos para corrigir sem custo") e PROIBIDO inventar garantias, re-limpezas gratuitas, concessões ou compromissos fora de FATOS DA EMPRESA.',
     'PROIBIDO escrever "biweekly" — sempre escreva "every other week".',
     'Sempre use primeira pessoa ("I", "my"), NUNCA escreva "We have openings".',
-    'PROIBIDO prometer que a Dani limpa pessoalmente ("I clean every home myself", "personally clean") ou que será sempre a mesma pessoa/mesma equipe em toda visita.',
+    'PROIBIDO prometer que a Dany limpa pessoalmente ("I clean your home myself", "I clean every home myself", "personally clean"). Se falar de quem limpa, escreva "my team, trained by me".',
+    'PROIBIDO prometer a mesma pessoa ou mesma equipe em toda visita ("same person every visit", "same cleaner", "same team"). Fale do mesmo padrão em toda limpeza ("the same standard every cleaning").',
     'PROIBIDO oferecer chamada de vídeo (video call / FaceTime / Zoom).',
     'NÃO repita frases de efeito nem o mesmo argumento de valor já usado em mensagens anteriores do mesmo lead.',
     'Na tradução em português, use singular quando for 1 ("1 quarto", "1 banheiro") e plural só a partir de 2, mantendo a mesma pontuação simples sem travessão, asterisco, reticências, hashtag ou emoji.',
@@ -701,7 +740,7 @@ function matchesUnverifiedAvailability(text: string): boolean {
   return UNVERIFIED_AVAILABILITY_PATTERNS.some((rx) => rx.test(text));
 }
 
-/** Recados do Wagner/Dani (dias "Não pode"/"Pode" e recado escrito). */
+/** Recados do Wagner/Dany (dias "Não pode"/"Pode" e recado escrito). */
 function sanitizeOwnerOrders(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw
@@ -1046,7 +1085,7 @@ function resolvePricingContextForPrompt(body: NegotiationMessageRequestBody) {
   };
 }
 
-app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) => {
+async function negotiationMessageHandler(req: Request, res: Response) {
   try {
     const body = (req.body || {}) as NegotiationMessageRequestBody;
     const clientName = typeof body.clientName === 'string' ? body.clientName.trim().slice(0, 120) : '';
@@ -1091,7 +1130,14 @@ app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) =
           `Data limite exata: ${body.concession.deadlineDate}`,
           'REGRA: Cite o valor EXATO em dólar e a data limite. NUNCA escreva "up to" ou "até X%".',
         ].join('\n')
-      : 'Nenhuma concessão ativa (NÃO ofereça desconto nem brinde).';
+      : 'Nenhuma concessão ativa (NÃO ofereça desconto nem brinde, fora a PROMOÇÃO ATIVA quando a regra dela autorizar).';
+
+    const negotiationPromo = await promotionForBody(body);
+    const giftRule = buildPromotionRule(negotiationPromo, {
+      priceAlreadySent: Boolean(body.priceAlreadySent),
+      alreadyMentioned: negotiationPromo ? promotionAlreadyMentioned(negotiationPromo, prevMsgs) : false,
+      finalPrimary: pricingCtx.finalPrimary,
+    });
 
     const valueArgumentsBlock = buildValueArgumentsInstruction(
       city,
@@ -1140,6 +1186,7 @@ app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) =
       valueArgumentsBlock,
       '',
       concessionBlock,
+      giftRule,
       prevMsgs.length > 0
         ? `\nMENSAGENS JÁ ENVIADAS ANTERIORMENTE (verifique qual argumento de valor já foi usado e NÃO repita argumento nem frase):\n${prevMsgs.map((m, i) => `${i + 1}) ${m}`).join('\n')}`
         : '',
@@ -1287,7 +1334,8 @@ app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) =
         : 'Erro interno ao gerar mensagem de negociação.';
     return res.status(500).json({ error: message });
   }
-});
+}
+app.post('/api/generate-negotiation-message', requireApiAuth, negotiationMessageHandler);
 
 interface CopilotHistoryTurnInput {
   createdAt?: string;
@@ -1308,7 +1356,7 @@ interface CopilotRequestBody extends NegotiationMessageRequestBody {
   conversationHistory?: CopilotHistoryTurnInput[];
 }
 
-app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
+async function copilotReplyHandler(req: Request, res: Response) {
   try {
     const body = (req.body || {}) as CopilotRequestBody;
     const clientMessage =
@@ -1348,7 +1396,7 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
           isRecurring: false,
           recurringStatus: 'not_applicable' as const,
           priceSummaryText:
-            '- Preço: AINDA NÃO EXISTE ORÇAMENTO para este número (contato novo, sem lead na calculadora). PROIBIDO citar qualquer valor em dólar. Se a cliente pedir preço, peça de forma simples o que falta para orçar (quartos, banheiros e cidade ou ZIP) e diga que a Dani manda o valor exato.',
+            '- Preço: AINDA NÃO EXISTE ORÇAMENTO para este número (contato novo, sem lead na calculadora). PROIBIDO citar qualquer valor em dólar. Se a cliente pedir preço, peça de forma simples o que falta para orçar (quartos, banheiros e cidade ou ZIP) e diga que a Dany manda o valor exato.',
         }
       : pricingCtxRaw;
 
@@ -1376,9 +1424,23 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
         transcriptLines.push(`${turnLabel} - Cliente: ${turn.clientMessageEn.trim()}`);
       }
       if (turn.sentReplyEn && turn.sentReplyEn.trim()) {
-        transcriptLines.push(`${turnLabel} - Dani (Dany Clean Pro): ${turn.sentReplyEn.trim()}`);
+        transcriptLines.push(`${turnLabel} - Dany (Dany Clean Pro): ${turn.sentReplyEn.trim()}`);
       }
     });
+
+    const copilotPromo = unknownContact ? null : await promotionForBody(body);
+    const copilotGiftRule = unknownContact
+      ? 'PROMOÇÃO: NÃO vale aqui (contato sem orçamento). PROIBIDO oferecer brinde, desconto ou promoção.'
+      : buildPromotionRule(copilotPromo, {
+          priceAlreadySent: Boolean(body.priceAlreadySent),
+          alreadyMentioned: copilotPromo
+            ? promotionAlreadyMentioned(copilotPromo, [
+                ...prevMsgs,
+                ...chronologicalHistory.map((t) => t.sentReplyEn || ''),
+              ])
+            : false,
+          finalPrimary: pricingCtx.finalPrimary,
+        });
 
     const twoHourPkg =
       typeof body.twoHourPackagePrice === 'number' &&
@@ -1459,21 +1521,22 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       scheduleDataLine,
       '',
       concessionRule,
+      copilotGiftRule,
       '',
       valueArgumentsBlock,
       prevMsgs.length > 0
         ? `\nMENSAGENS JÁ ENVIADAS ANTERIORMENTE (verifique qual argumento de valor já foi usado e NÃO repita argumento nem frase):\n${prevMsgs.map((m, i) => `${i + 1}) ${m}`).join('\n')}`
         : '',
       '',
-      'REGRA CRÍTICA DE VERACIDADE ("Confirmar com a Dani"):',
+      'REGRA CRÍTICA DE VERACIDADE ("Confirmar com a Dany"):',
       '- Antes de gerar qualquer resposta, verifique se TUDO o que a cliente perguntou pode ser respondido usando apenas os FATOS DA EMPRESA e os DADOS/PREÇOS DO LEAD acima.',
       '- Se a cliente perguntou sobre QUALQUER coisa que NÃO está em FATOS DA EMPRESA nem nos dados do lead (ex.: serviço não listado como lavagem de carpete/sofá, pressão externa, calhas, limpeza industrial comercial especial, marcas específicas de produtos, certificado de seguro, garantia de horário exato de chegada, garantia de satisfação ou retorno gratuito/sem custo em até 24h, orçamento de organização/pós-obra sem valor definido, etc.), NÃO INVENTE!',
       pricingCtx.isRecurring && pricingCtx.recurringStatus === 'needs_confirmation'
         ? '- ATENÇÃO ESPECIAL DE PREÇO RECORRENTE: Este lead é antigo e NÃO tem preço recorrente confiável calculado. Se a cliente perguntar quanto custa a visita recorrente (weekly / every other week / monthly / regular price), NÃO use o preço inicial ($' +
           pricingCtx.finalPrimary +
-          ') como recorrente e NÃO invente valor — defina needsDaniConfirmation = true e explique em confirmWithDaniReasonPt que o valor recorrente por visita precisa ser confirmado com a Dani.'
+          ') como recorrente e NÃO invente valor — defina needsDaniConfirmation = true e explique em confirmWithDaniReasonPt que o valor recorrente por visita precisa ser confirmado com a Dany.'
         : '',
-      '- Nesse caso, defina needsDaniConfirmation = true, explique em confirmWithDaniReasonPt o que precisa confirmar com a Dani, e retorne replyEnglish = "" e replyPortuguese = "" (vazio).',
+      '- Nesse caso, defina needsDaniConfirmation = true, explique em confirmWithDaniReasonPt o que precisa confirmar com a Dany, e retorne replyEnglish = "" e replyPortuguese = "" (vazio).',
       '- Atenção: se ela perguntar "What services do you offer?" ou "Do you bring your own supplies?" ou sobre pets, pagamento, cancelamento ou o que a limpeza inclui, tudo isso ESTÁ em FATOS DA EMPRESA — então needsDaniConfirmation = false e responda normalmente! Se perguntar sobre garantia ou retorno sem custo em até 24h, isso NÃO está em FATOS DA EMPRESA — defina needsDaniConfirmation = true e NÃO prometa voltar sem cobrar.',
       '',
       'COMO RESPONDER (quando needsDaniConfirmation = false, TODA MENSAGEM NESTA ORDEM EXATA):',
@@ -1494,12 +1557,12 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       '',
       'INSTRUÇÕES DE SAÍDA (JSON):',
       '- needsDaniConfirmation: boolean (true SOMENTE se faltar informação nos FATOS DA EMPRESA/DADOS DO LEAD).',
-      '- confirmWithDaniReasonPt: se needsDaniConfirmation = true, explique em 1 frase curta o que confirmar com a Dani; senão "".',
+      '- confirmWithDaniReasonPt: se needsDaniConfirmation = true, explique em 1 frase curta o que confirmar com a Dany; senão "".',
       '- clientMessagePt: tradução fiel da última mensagem da cliente para português brasileiro (sem travessão, asterisco, reticências ou emoji).',
       '- realIntentPt: em UMA linha direta, o que a cliente quer ou está sinalizando.',
       '- identifiedObjection: classifique em uma das 9 objeções conhecidas (caro, marido_esposa, comparando_precos, eu_te_aviso, tem_avaliacoes, quanto_por_hora, ja_tenho_alguem, procurando_emprego, fora_da_area) OU "duvida_sem_objeccao".',
       '- recommendedStrategyPt: em UMA linha prática, o argumento de valor escolhido e a estratégia.',
-      '- nextMoveHintPt: em UMA linha curta em português, orientação prática para a Dani.',
+      '- nextMoveHintPt: em UMA linha curta em português, orientação prática para a Dany.',
       '- replyEnglish: se needsDaniConfirmation = true, retorne "". Caso contrário, resposta pronta em inglês americano, NO MÁXIMO 60 PALAVRAS, seguindo rigorosamente a ordem a -> b -> c e todas as regras abaixo:',
       ...prohibitedRules.map((r) => `  * ${r}`),
       '- replyPortuguese: se needsDaniConfirmation = true, retorne "". Caso contrário, tradução fiel da replyEnglish para português brasileiro.',
@@ -1607,7 +1670,7 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
         needsDaniConfirmation = true;
         confirmWithDaniReasonPt =
           confirmWithDaniReasonPt ||
-          'Este lead não tem preço por visita recorrente calculado com segurança. Confirme o valor recorrente com a Dani antes de enviar.';
+          'Este lead não tem preço por visita recorrente calculado com segurança. Confirme o valor recorrente com a Dany antes de enviar.';
       }
     }
 
@@ -1656,7 +1719,7 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       needsDaniConfirmation = true;
       confirmWithDaniReasonPt =
         confirmWithDaniReasonPt ||
-        'A resposta envolve garantia ou retorno sem custo, que não faz parte das políticas aprovadas. Confirme diretamente com a Dani.';
+        'A resposta envolve garantia ou retorno sem custo, que não faz parte das políticas aprovadas. Confirme diretamente com a Dany.';
       finalReplyEn = '';
       finalReplyPt = '';
     }
@@ -1691,7 +1754,8 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       err instanceof Error ? err.message : 'Erro interno no Copiloto.';
     return res.status(500).json({ error: message });
   }
-});
+}
+app.post('/api/copilot-reply', requireApiAuth, copilotReplyHandler);
 
 // ==========================================
 // Google Maps Platform + resumo da região pelo Claude
@@ -1866,6 +1930,90 @@ function rememberDrive(
   }
   driveCache.set(key, { at: Date.now(), ...value });
 }
+
+interface SmsFirstMessageBody {
+  clientName?: unknown;
+  city?: unknown;
+  note?: unknown;
+  origin?: unknown;
+  companyFacts?: unknown;
+  ownerOrders?: unknown;
+}
+
+/**
+ * Primeira mensagem para um número novo (botão "Nova conversa" da aba Conversas).
+ * Sem orçamento: nunca cita preço, vaga ou brinde. O aviso de STOP é posto pelo app.
+ * Só sugere: o envio continua só com o clique e a confirmação de quem usa o app.
+ */
+app.post('/api/sms/first-message', requireApiAuth, async (req, res) => {
+  try {
+    const body = (req.body || {}) as SmsFirstMessageBody;
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const clientName = str(body.clientName, 120);
+    const firstName = clientName.split(/\s+/)[0] || '';
+    const city = str(body.city, 80);
+    const note = str(body.note, 600);
+    const origin = str(body.origin, 64);
+    const companyFacts = sanitizeCompanyFactsForPrompt(str(body.companyFacts, 8000));
+
+    const promptText = [
+      'Você escreve a PRIMEIRA mensagem de SMS da Dany Clean Pro (Connecticut, EUA) para um número que ainda não recebeu nada dela.',
+      '',
+      'FATOS DA EMPRESA (ÚNICA FONTE VERDADEIRA; nunca invente serviço, número ou política):',
+      companyFacts,
+      ...buildOwnerOrdersPromptBlock(sanitizeOwnerOrders(body.ownerOrders)),
+      '',
+      ...SALES_PLAYBOOK_PROMPT,
+      '',
+      'DADOS QUE TEMOS:',
+      `- Primeiro nome: ${firstName || 'não informado (não invente nome; comece com "Hi," ou "Hi there,")'}`,
+      `- Cidade: ${city || 'não informada'}`,
+      `- Origem do contato: ${origin || 'não informada'}`,
+      `- Recado de quem usa o app sobre esta pessoa: ${note || 'nenhum'}`,
+      '',
+      'REGRAS DESTA PRIMEIRA MENSAGEM:',
+      '- Comece se apresentando: "Hi <nome>, this is Dany from Dany Clean Pro." (sem nome: "Hi, this is Dany from Dany Clean Pro.").',
+      '- Diga em poucas palavras por que está escrevendo, usando só o recado acima. Se não houver recado, diga que está entrando em contato sobre limpeza de casa.',
+      '- PROIBIDO citar preço, valor em dólar, desconto, brinde, data ou horário disponível (ainda não existe orçamento).',
+      '- Termine com UMA pergunta simples para ela responder (ex.: quantos quartos e banheiros, ou quando ela gostaria da limpeza).',
+      '- Entre 20 e 45 palavras. NÃO escreva "Reply STOP to opt out." (o app coloca no final).',
+      '- replyPortuguese: tradução fiel da replyEnglish para português do Brasil.',
+    ].join('\n');
+
+    const parsed = await askClaudeJson<{ replyEnglish?: string; replyPortuguese?: string }>({
+      system:
+        'Responda estritamente no JSON especificado. Só use fatos de FATOS DA EMPRESA. Nunca cite preço, desconto, brinde, vaga ou horário. Máximo 45 palavras.',
+      content: promptText,
+      effort: 'low',
+      maxTokens: 4000,
+      jsonSchema: {
+        type: 'object',
+        properties: {
+          replyEnglish: { type: 'string' },
+          replyPortuguese: { type: 'string' },
+        },
+        required: ['replyEnglish', 'replyPortuguese'],
+        additionalProperties: false,
+      },
+    });
+
+    const english = humanizeClientText(stripUnapprovedReturnPromises(parsed.replyEnglish ?? '', false).text, false)
+      .replace(/\s*reply\s+stop\s+to\s+(opt\s*out|unsubscribe|stop)\.?\s*$/i, '')
+      .trim();
+    const portuguese = humanizeClientText(stripUnapprovedReturnPromises(parsed.replyPortuguese ?? '', true).text, true);
+    if (!english || /\$\s*\d/.test(english)) {
+      return res.status(502).json({
+        error: 'O Claude não conseguiu escrever uma primeira mensagem segura agora. Escreva você mesmo ou tente de novo.',
+      });
+    }
+    return res.json({ replyEnglish: english, replyPortuguese: portuguese });
+  } catch (err) {
+    console.error('Erro na 1ª mensagem por SMS:', err);
+    const claudeErr = claudeErrorToHttp(err);
+    if (claudeErr) return res.status(claudeErr.status).json(claudeErr);
+    return res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao sugerir a mensagem.' });
+  }
+});
 
 app.post('/api/maps/drive-times', requireApiAuth, async (req, res) => {
   const body = (req.body || {}) as { origins?: unknown; destination?: unknown };
@@ -2758,7 +2906,9 @@ app.post('/api/messenger/send', requireApiAuth, async (req: AuthenticatedRequest
     clearMessengerCache();
     const info = describeMessengerError(err);
     console.error('Erro ao enviar pelo Messenger:', info.message);
-    return res.status(info.status).json({ error: info.message, outsideWindow: info.outsideWindow === true });
+    return res
+      .status(info.status)
+      .json({ error: info.message, outsideWindow: info.outsideWindow === true, useInbox: info.useInbox === true });
   }
 });
 
@@ -2781,6 +2931,71 @@ function getServerFirestore() {
 }
 
 const leadAlertStore = createFirestoreStore(getServerFirestore);
+const promotionsStore = createPromotionsStore(getServerFirestore);
+
+/** Promoção que vale para o lead deste pedido (Configurações > Promoções). */
+async function promotionForBody(body: {
+  leadCreatedAt?: unknown;
+  serviceType?: unknown;
+  extrasIncluded?: unknown;
+}): Promise<PromotionConfig | null> {
+  try {
+    const { promotions } = await promotionsStore.load();
+    const service = typeof body.serviceType === 'string' ? body.serviceType : '';
+    const extras = Array.isArray(body.extrasIncluded)
+      ? body.extrasIncluded.filter((e): e is string => typeof e === 'string')
+      : [];
+    // Move-in/out já inclui geladeira, forno e armários por dentro.
+    if (/move/i.test(service)) extras.push('geladeira', 'forno', 'armarios');
+    return pickPromotionForLead(promotions, {
+      leadCreatedAt: typeof body.leadCreatedAt === 'string' ? body.leadCreatedAt : null,
+      extrasIncluded: extras,
+      isSingleTask: /visita avulsa/i.test(service),
+    });
+  } catch (err) {
+    console.warn('Promoções indisponíveis; mensagem sai sem promoção.', err);
+    return null;
+  }
+}
+
+// Promoções (Configurações > Promoções): o app lê e salva por aqui.
+app.get('/api/promotions', requireApiAuth, async (_req, res) => {
+  try {
+    const snap = await promotionsStore.load(true);
+    return res.json({ ...snap, max: MAX_PROMOTIONS });
+  } catch (err) {
+    console.error('Erro ao ler promoções:', err);
+    return res.status(500).json({ error: 'Não consegui ler as promoções agora.' });
+  }
+});
+
+app.put('/api/promotions', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  const raw = (req.body || {}) as { promotions?: unknown };
+  if (!Array.isArray(raw.promotions)) {
+    return res.status(400).json({ error: 'Lista de promoções inválida.' });
+  }
+  if (raw.promotions.length > MAX_PROMOTIONS) {
+    return res.status(400).json({ error: `No máximo ${MAX_PROMOTIONS} promoções.` });
+  }
+  const clean = sanitizePromotions(raw.promotions);
+  const broken = clean
+    .filter((p) => p.active)
+    .map((p) => ({ name: p.name, problems: promotionProblems(p) }))
+    .filter((p) => p.problems.length > 0);
+  if (broken.length > 0) {
+    return res.status(400).json({
+      error: `Falta completar a promoção "${broken[0].name}": ${broken[0].problems.join(', ')}.`,
+    });
+  }
+  try {
+    const snap = await promotionsStore.save(clean, req.authenticatedUser?.email || '');
+    console.log(`Promoções salvas por ${req.authenticatedUser?.email || 'usuário'} (${clean.length}, ativas ${clean.filter((p) => p.active).length})`);
+    return res.json({ ...snap, max: MAX_PROMOTIONS });
+  } catch (err) {
+    console.error('Erro ao salvar promoções:', err);
+    return res.status(500).json({ error: 'Não consegui salvar as promoções agora. Tente de novo.' });
+  }
+});
 const metaCrmStore = createMetaCrmStore(getServerFirestore);
 
 async function sendOwnerAlertSms(to: string, text: string) {
@@ -2793,6 +3008,527 @@ async function sendOwnerAlertSms(to: string, text: string) {
     form,
   });
 }
+
+// ==========================================================
+// Atendimento automático (SMS). Nasce no modo "aprovar com 1 clique": o motor
+// prepara a resposta e a Dany envia. Só envia sozinho se alguém ligar o modo
+// automático nas configurações do cartão. Ver server/autopilot.ts.
+// ==========================================================
+const autopilotStore = createAutopilotStore(getServerFirestore);
+let autopilotContextCache: { at: number; ctx: AutopilotContext } | null = null;
+
+async function getAutopilotContext(): Promise<AutopilotContext> {
+  if (autopilotContextCache && Date.now() - autopilotContextCache.at < 60_000) return autopilotContextCache.ctx;
+  const ctx = await autopilotStore.readContext();
+  autopilotContextCache = { at: Date.now(), ctx };
+  return ctx;
+}
+
+function autopilotDay(date: Date): string {
+  return ctDateString(date);
+}
+
+/** Envio do motor (automático ou aprovado pela Dany no cartão). Mesmas travas do envio manual. */
+async function sendAutopilotSms(to: string, text: string): Promise<{ sid: string }> {
+  const cfg = getTwilioConfig();
+  if (!cfg.configured) throw new Error(`SMS não configurado no servidor: falta ${cfg.missing.join(', ')}.`);
+  const phone = normalizeUsPhone(to);
+  if (!phone || phone === cfg.phoneNumber) throw new Error('Número da cliente inválido.');
+  if (isTestPhone(phone)) throw new Error('Lead de TESTE: número fictício, o SMS NÃO foi enviado.');
+  const body = (text || '').replace(/\r\n/g, '\n').trim();
+  if (!body) throw new Error('A mensagem está vazia.');
+  const blocked = blockingSendIssue(body);
+  if (blocked) throw new Error(blocked);
+  if (body.length > SMS_MAX_BODY_CHARS) throw new Error('Mensagem longa demais.');
+  const recentFromClient = await listTwilioMessages({ From: phone, To: cfg.phoneNumber }, 50);
+  const recentDtos = recentFromClient.map(toSmsMessageDto).sort((a, b) => a.at.localeCompare(b.at));
+  if (isOptedOut(recentDtos)) throw new Error('Esta cliente respondeu STOP. Envio bloqueado.');
+  const form: Record<string, string> = { To: phone, Body: body };
+  if (cfg.messagingServiceSid) form.MessagingServiceSid = cfg.messagingServiceSid;
+  else form.From = cfg.phoneNumber;
+  const sent = await twilioRequest<TwilioMessageResource>(`/2010-04-01/Accounts/${cfg.accountSid}/Messages.json`, {
+    method: 'POST',
+    form,
+  });
+  smsThreadsCache = null;
+  return { sid: sent.sid };
+}
+
+/** Chama um endpoint de IA por dentro (mesmas regras, sem passar pela rede). */
+function invokeInternalHandler(
+  handler: (req: Request, res: Response) => Promise<unknown>,
+  body: Record<string, unknown>
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    let statusCode = 200;
+    const fakeRes = {
+      status(code: number) {
+        statusCode = code;
+        return fakeRes;
+      },
+      json(payload: Record<string, unknown>) {
+        resolve({ status: statusCode, payload: payload || {} });
+        return fakeRes;
+      },
+    };
+    const fakeReq = { body, headers: {}, get: () => undefined, header: () => undefined };
+    handler(fakeReq as unknown as Request, fakeRes as unknown as Response).catch(reject);
+  });
+}
+
+function autopilotPreviousOutbound(thread: AutoThread): string[] {
+  return thread.messages
+    .filter((m) => m.direction === 'out' && m.body)
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map((m) => m.body)
+    .slice(-6);
+}
+
+function firstPendingInboundSid(thread: AutoThread): string {
+  const sorted = [...thread.messages].sort((a, b) => a.at.localeCompare(b.at));
+  let sid = '';
+  for (let i = sorted.length - 1; i >= 0 && sorted[i].direction === 'in'; i -= 1) sid = sorted[i].sid;
+  return sid;
+}
+
+async function autopilotDraftReply(thread: AutoThread, decision: AutoDecision): Promise<DraftResult> {
+  const ctx = await getAutopilotContext();
+  const shared = ctx.shared || {};
+  if (typeof shared.companyFacts !== 'string' || !shared.companyFacts.trim()) {
+    throw new Error('A calculadora ainda não mandou as configurações para o motor: abra o app uma vez.');
+  }
+  const entry = ctx.leads[thread.phone];
+  const previousOutbound = autopilotPreviousOutbound(thread);
+  const conversationHistory = buildConversationTurns(thread.messages, firstPendingInboundSid(thread));
+  const priceSentInChat = previousOutbound.some((m) => /\$\s?\d/.test(m));
+  const body: Record<string, unknown> = entry
+    ? {
+        ...entry.body,
+        ...shared,
+        channel: 'sms',
+        clientMessage: decision.clientText,
+        conversationHistory,
+        previousOutboundMessages: previousOutbound,
+        priceAlreadySent: Boolean(entry.body.priceAlreadySent) || priceSentInChat,
+        calendarVerified: false,
+        verifiedSlotsEn: [],
+        verifiedSlotsPt: [],
+      }
+    : {
+        channel: 'sms',
+        unknownContact: true,
+        clientMessage: decision.clientText,
+        clientName: '',
+        companyFacts: shared.companyFacts,
+        ownerOrders: shared.ownerOrders,
+        stage: 'Novo',
+        priceAlreadySent: false,
+        twoHourPackagePrice: shared.twoHourPackagePrice,
+        previousOutboundMessages: previousOutbound,
+        conversationHistory,
+        concessionAlreadyUsedByClient: false,
+        concession: null,
+      };
+  const { status, payload } = await invokeInternalHandler(copilotReplyHandler, body);
+  if (status !== 200) throw new Error(typeof payload.error === 'string' ? payload.error : `Copiloto respondeu ${status}`);
+  const replyEn = typeof payload.replyEnglish === 'string' ? payload.replyEnglish.trim() : '';
+  const replyPt = typeof payload.replyPortuguese === 'string' ? payload.replyPortuguese.trim() : '';
+  const needsDany = Boolean(payload.needsDaniConfirmation);
+  const blocked = replyEn ? blockingSendIssue(replyEn) : '';
+  return {
+    replyEn: blocked ? '' : replyEn,
+    replyPt,
+    clientTextPt: typeof payload.clientMessagePt === 'string' ? payload.clientMessagePt : '',
+    needsDany: needsDany || Boolean(blocked),
+    danyReason: needsDany
+      ? String(payload.confirmWithDaniReasonPt || 'o Copiloto pediu para confirmar com a Dany')
+      : blocked
+      ? `a resposta do Copiloto foi barrada: ${blocked}`
+      : '',
+  };
+}
+
+const FOLLOW_UP_STEP_KEYS: Record<number, string> = { 1: '2', 2: '5', 3: '10' };
+
+async function autopilotDraftFollowUp(thread: AutoThread, decision: AutoDecision): Promise<DraftResult | null> {
+  const ctx = await getAutopilotContext();
+  const entry = ctx.leads[thread.phone];
+  // Sem orçamento na calculadora não tem seguimento automático (fica com a Dany).
+  if (!entry || typeof ctx.shared?.companyFacts !== 'string') return null;
+  const body: Record<string, unknown> = {
+    ...entry.body,
+    ...ctx.shared,
+    followUpStep: FOLLOW_UP_STEP_KEYS[decision.followUpStep || 1] || '2',
+    objection: '',
+    previousOutboundMessages: autopilotPreviousOutbound(thread),
+    priceAlreadySent: true,
+    calendarVerified: false,
+    verifiedSlotsEn: [],
+    verifiedSlotsPt: [],
+  };
+  const { status, payload } = await invokeInternalHandler(negotiationMessageHandler, body);
+  if (status !== 200) throw new Error(typeof payload.error === 'string' ? payload.error : `Seguimento respondeu ${status}`);
+  const replyEn = typeof payload.english === 'string' ? payload.english.trim() : '';
+  const blocked = replyEn ? blockingSendIssue(replyEn) : 'resposta vazia';
+  return {
+    replyEn: blocked ? '' : replyEn,
+    replyPt: typeof payload.portuguese === 'string' ? payload.portuguese.trim() : '',
+    clientTextPt: '',
+    needsDany: Boolean(blocked),
+    danyReason: blocked ? `o seguimento foi barrado: ${blocked}` : '',
+  };
+}
+
+async function autopilotLoadThreads(): Promise<AutoThread[]> {
+  const ownerPhones = new Set(getLeadAlertConfig(normalizeUsPhone).phones);
+  const threads = await loadSmsThreads(true);
+  const cutoff = Date.now() - 30 * 24 * 60 * 60_000;
+  return threads
+    .filter((t) => !ownerPhones.has(t.phone) && !isTestPhone(t.phone) && Date.parse(t.lastAt) >= cutoff)
+    .map((t) => ({
+      phone: t.phone,
+      optedOut: t.optedOut,
+      messages: t.messages.map((m) => ({
+        sid: m.sid,
+        direction: m.direction,
+        body: m.body,
+        at: m.at,
+        status: m.status,
+        errorCode: m.errorCode,
+      })),
+    }));
+}
+
+function buildAutopilotDeps(): AutopilotDeps {
+  return {
+    store: autopilotStore,
+    loadThreads: autopilotLoadThreads,
+    leadNameFor: async (phone) => {
+      const ctx = await getAutopilotContext();
+      return ctx.leads[phone]?.leadName || '';
+    },
+    draftReply: autopilotDraftReply,
+    draftFollowUp: autopilotDraftFollowUp,
+    sendSms: sendAutopilotSms,
+    alertOwners: async (text) => {
+      const phones = getLeadAlertConfig(normalizeUsPhone).phones;
+      for (const phone of phones) await sendOwnerAlertSms(phone, text);
+    },
+    dayOf: autopilotDay,
+  };
+}
+
+function autopilotCanRun(): string {
+  const cfg = getTwilioConfig();
+  if (!cfg.configured) return `SMS não configurado (${cfg.missing.join(', ')})`;
+  if (!isClaudeConfigured()) return 'Claude não configurado';
+  return '';
+}
+
+// Rodada pelo agendador (GitHub Actions ou Cloud Scheduler), com a mesma chave do aviso de lead.
+// A resposta só tem contagens (o log do GitHub é público).
+app.post('/api/autopilot/tick', async (req, res) => {
+  const alertCfg = getLeadAlertConfig(normalizeUsPhone);
+  if (!alertCfg.key || !isValidAlertKey(alertCfg.key, req.get('x-lead-alert-key'))) {
+    return res.status(401).json({ error: 'Chave inválida.' });
+  }
+  const problem = autopilotCanRun();
+  if (problem) return res.json({ skipped: problem });
+  try {
+    return res.json(await runAutopilotTick(buildAutopilotDeps()));
+  } catch (err) {
+    console.error('Atendimento automático: erro na rodada:', err);
+    return res.status(500).json({ error: 'Erro na rodada.' });
+  }
+});
+
+// Rodada pedida pelo app aberto (com login).
+app.post('/api/autopilot/tick-app', requireApiAuth, async (_req, res) => {
+  const problem = autopilotCanRun();
+  if (problem) return res.json({ skipped: problem });
+  try {
+    return res.json(await runAutopilotTick(buildAutopilotDeps()));
+  } catch (err) {
+    console.error('Atendimento automático: erro na rodada (app):', err);
+    const info = describeTwilioError(err);
+    return res.status(500).json({ error: info.message });
+  }
+});
+
+app.get('/api/autopilot/state', requireApiAuth, async (_req, res) => {
+  try {
+    const now = new Date();
+    const state = await autopilotStore.read(autopilotDay(now));
+    const items = Object.values(state.items)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 60);
+    const ctx = await getAutopilotContext();
+    return res.json({
+      settings: state.settings,
+      items,
+      stats: state.stats,
+      lastTickAt: state.lastTickAt,
+      lastTickSummary: state.lastTickSummary,
+      stoppedCount: Object.keys(state.stopped).length,
+      takeover: state.takeover,
+      withinWindow: isWithinSendingWindow(now),
+      problem: autopilotCanRun(),
+      contextUpdatedAt: ctx.updatedAt,
+      contextLeads: Object.keys(ctx.leads || {}).length,
+    });
+  } catch (err) {
+    console.error('Atendimento automático: erro ao ler estado:', err);
+    return res.status(500).json({ error: 'Não consegui ler o atendimento automático.' });
+  }
+});
+
+app.post('/api/autopilot/settings', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const now = new Date();
+    const { state } = await autopilotStore.update(autopilotDay(now), (s) => {
+      s.settings = sanitizeAutopilotSettings({ ...s.settings, ...(req.body || {}) }, s.settings);
+      s.settings.updatedAt = now.toISOString();
+      s.settings.updatedBy = req.authenticatedUser?.email || null;
+      // Saiu do automático: rascunhos voltam a esperar o clique.
+      if (s.settings.smsMode !== 'auto_delay' || s.settings.paused) {
+        for (const it of Object.values(s.items)) if (it.status === 'draft') it.sendAfter = null;
+      }
+    });
+    console.log(
+      `Atendimento automático: ${req.authenticatedUser?.email || 'usuário'} mudou para modo=${state.settings.smsMode} pausado=${state.settings.paused}`
+    );
+    return res.json({ settings: state.settings });
+  } catch (err) {
+    console.error('Atendimento automático: erro ao salvar configurações:', err);
+    return res.status(500).json({ error: 'Não consegui salvar.' });
+  }
+});
+
+app.post('/api/autopilot/items/:id', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  const id = String(req.params.id || '').slice(0, 100);
+  const body = (req.body || {}) as Record<string, unknown>;
+  const action = typeof body.action === 'string' ? body.action : '';
+  const now = new Date();
+  const day = autopilotDay(now);
+  const who = req.authenticatedUser?.email || 'usuário';
+  try {
+    if (action === 'send') {
+      if (body.humanConfirmed !== true) {
+        return res.status(400).json({ error: 'O envio precisa ser confirmado por uma pessoa.' });
+      }
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      const { result: claimed } = await autopilotStore.update(day, (s) => {
+        const it = s.items[id];
+        if (!it || (it.status !== 'draft' && it.status !== 'needs_dany')) return null;
+        if (s.stopped[it.phone]) return 'stopped';
+        it.status = 'sending';
+        it.updatedAt = now.toISOString();
+        return { phone: it.phone, first: it.kind === 'first' };
+      });
+      if (claimed === 'stopped') return res.status(409).json({ error: 'Esta cliente pediu STOP. Envio bloqueado.' });
+      if (!claimed) return res.status(409).json({ error: 'Este item já foi tratado ou mudou. Atualize a lista.' });
+      try {
+        // 1ª mensagem para o número: o aviso de STOP vai sempre no final.
+        const finalText = claimed.first ? withOptOutNotice(text) : text;
+        const sent = await sendAutopilotSms(claimed.phone, finalText);
+        await autopilotStore.update(day, (s) => {
+          const it = s.items[id];
+          if (it) {
+            it.status = 'sent';
+            it.sentBy = who;
+            it.sentSid = sent.sid;
+            it.draftEn = finalText;
+            it.updatedAt = new Date().toISOString();
+          }
+        });
+        console.log(`Atendimento: ${who} aprovou e enviou SMS para ***${claimed.phone.slice(-4)} (${sent.sid})`);
+        return res.json({ ok: true, sid: sent.sid });
+      } catch (err) {
+        await autopilotStore.update(day, (s) => {
+          const it = s.items[id];
+          if (it && it.status === 'sending') {
+            it.status = 'needs_dany';
+            it.error = err instanceof Error ? err.message.slice(0, 200) : 'erro ao enviar';
+            it.updatedAt = new Date().toISOString();
+          }
+        });
+        const message = err instanceof TwilioApiError ? describeTwilioError(err).message : err instanceof Error ? err.message : 'Erro ao enviar.';
+        return res.status(400).json({ error: message });
+      }
+    }
+    if (action === 'send_email') {
+      if (body.humanConfirmed !== true) {
+        return res.status(400).json({ error: 'O envio precisa ser confirmado por uma pessoa.' });
+      }
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      const subject = typeof body.subject === 'string' && body.subject.trim() ? body.subject.trim().slice(0, 140) : FIRST_EMAIL_SUBJECT;
+      const { result: claimed } = await autopilotStore.update(day, (s) => {
+        const it = s.items[id];
+        if (!it || it.kind !== 'first' || !it.email) return 'missing';
+        if (it.emailSentAt) return 'already';
+        if (s.emailStopped[it.email]) return 'stopped';
+        const footerIssue = emailFooterProblem(s.settings.emailFooterAddress);
+        if (footerIssue) return `footer:${footerIssue}`;
+        it.emailSentAt = 'sending';
+        it.updatedAt = now.toISOString();
+        return { email: it.email, footer: s.settings.emailFooterAddress };
+      });
+      if (claimed === 'missing') return res.status(404).json({ error: 'Este item não tem e-mail.' });
+      if (claimed === 'already') return res.status(409).json({ error: 'O e-mail deste lead já foi enviado.' });
+      if (claimed === 'stopped') return res.status(409).json({ error: 'Esta cliente pediu para não receber e-mail.' });
+      if (typeof claimed === 'string') return res.status(400).json({ error: `Antes de enviar: ${claimed.slice(7)}.` });
+      const emailText = buildEmailFromSms(text, claimed.footer);
+      const blocked = blockingSendIssue(text);
+      try {
+        if (!text) throw new Error('A mensagem está vazia.');
+        if (blocked) throw new Error(blocked);
+        const sent = await sendGmail({ to: claimed.email, subject, text: emailText });
+        await autopilotStore.update(day, (s) => {
+          const it = s.items[id];
+          if (it) {
+            it.emailSentAt = new Date().toISOString();
+            if (!it.phone) {
+              it.status = 'sent';
+              it.sentBy = who;
+              it.draftEn = text;
+            }
+            it.updatedAt = new Date().toISOString();
+          }
+        });
+        console.log(`Atendimento: ${who} enviou e-mail da 1ª mensagem (${sent.id})`);
+        return res.json({ ok: true, id: sent.id });
+      } catch (err) {
+        await autopilotStore.update(day, (s) => {
+          const it = s.items[id];
+          if (it && it.emailSentAt === 'sending') {
+            delete it.emailSentAt;
+            it.error = err instanceof Error ? err.message.slice(0, 200) : 'erro ao enviar e-mail';
+            it.updatedAt = new Date().toISOString();
+          }
+        });
+        const status = err instanceof GmailReconnectNeededError ? 409 : 400;
+        return res.status(status).json({ error: err instanceof Error ? err.message : 'Erro ao enviar e-mail.', reconnect: status === 409 });
+      }
+    }
+    const { result } = await autopilotStore.update(day, (s) => {
+      const it = s.items[id];
+      if (!it) return 'missing';
+      if (action === 'email_stop') {
+        if (it.email) s.emailStopped[it.email] = now.toISOString();
+        it.email = '';
+        if (!it.phone && (it.status === 'draft' || it.status === 'needs_dany')) {
+          it.status = 'resolved';
+          it.updatedAt = now.toISOString();
+        }
+        return 'ok';
+      }
+      if (action === 'discard' || action === 'resolve') {
+        if (it.status === 'draft' || it.status === 'needs_dany') {
+          it.status = action === 'discard' ? 'discarded' : 'resolved';
+          it.updatedAt = now.toISOString();
+        }
+        return 'ok';
+      }
+      if (action === 'takeover') {
+        s.takeover[it.phone] = new Date(now.getTime() + 7 * 24 * 60 * 60_000).toISOString();
+        if (it.status === 'draft' || it.status === 'needs_dany') {
+          it.status = 'resolved';
+          it.updatedAt = now.toISOString();
+        }
+        return 'ok';
+      }
+      if (action === 'release') {
+        delete s.takeover[it.phone];
+        return 'ok';
+      }
+      return 'bad';
+    });
+    if (result === 'missing') return res.status(404).json({ error: 'Item não encontrado.' });
+    if (result === 'bad') return res.status(400).json({ error: 'Ação inválida.' });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Atendimento automático: erro na ação:', err);
+    return res.status(500).json({ error: 'Não consegui concluir. Tente de novo.' });
+  }
+});
+
+// O app manda o "pedido-base" do Copiloto de cada lead com telefone (preço, cidade,
+// fatos, recados), para o motor responder com as mesmas configurações da calculadora.
+app.post('/api/autopilot/context', requireApiAuth, async (req, res) => {
+  const raw = (req.body || {}) as { shared?: unknown; leads?: unknown };
+  if (!raw.shared || typeof raw.shared !== 'object' || !Array.isArray(raw.leads)) {
+    return res.status(400).json({ error: 'Contexto inválido.' });
+  }
+  const sharedIn = raw.shared as Record<string, unknown>;
+  const shared: Record<string, unknown> = {
+    companyFacts: typeof sharedIn.companyFacts === 'string' ? sharedIn.companyFacts.slice(0, 12000) : '',
+    ownerOrders: Array.isArray(sharedIn.ownerOrders) ? sharedIn.ownerOrders.slice(0, 40) : [],
+    twoHourPackagePrice: typeof sharedIn.twoHourPackagePrice === 'number' ? sharedIn.twoHourPackagePrice : 140,
+  };
+  const leads: Record<string, LeadContextEntry> = {};
+  const nowIso = new Date().toISOString();
+  for (const entry of raw.leads.slice(0, MAX_CONTEXT_LEADS)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const phone = normalizeUsPhone(e.phone);
+    if (!phone || isTestPhone(phone) || !e.body || typeof e.body !== 'object') continue;
+    const body = { ...(e.body as Record<string, unknown>) };
+    // Só o que é por lead; o compartilhado vai uma vez só.
+    delete body.companyFacts;
+    delete body.ownerOrders;
+    delete body.clientMessage;
+    delete body.conversationHistory;
+    delete body.previousOutboundMessages;
+    const json = JSON.stringify(body);
+    if (json.length > 8000) continue;
+    leads[phone] = {
+      leadId: typeof e.leadId === 'string' ? e.leadId.slice(0, 120) : '',
+      leadName: typeof e.leadName === 'string' ? e.leadName.slice(0, 80) : '',
+      body,
+      updatedAt: nowIso,
+    };
+  }
+  try {
+    const ctx: AutopilotContext = { shared, leads, updatedAt: nowIso };
+    await autopilotStore.writeContext(ctx);
+    autopilotContextCache = { at: Date.now(), ctx };
+    return res.json({ ok: true, leads: Object.keys(leads).length });
+  } catch (err) {
+    console.error('Atendimento automático: erro ao salvar contexto:', err);
+    return res.status(500).json({ error: 'Não consegui salvar o contexto.' });
+  }
+});
+
+// Lead novo -> item "1ª mensagem" no cartão (o app monta o texto com os preços e
+// promoções das Configurações). Só prepara; o envio é sempre com o clique da Dany.
+app.post('/api/autopilot/new-leads', requireApiAuth, async (req, res) => {
+  const ownerPhones = new Set(getLeadAlertConfig(normalizeUsPhone).phones);
+  const offers = sanitizeFirstOffers(
+    (req.body || {}).leads,
+    (v) => normalizeUsPhone(v),
+    (phone) => isTestPhone(phone) || ownerPhones.has(phone)
+  );
+  if (offers.length === 0) return res.json({ ok: true, created: 0 });
+  const now = new Date();
+  const day = autopilotDay(now);
+  try {
+    const current = await autopilotStore.read(day);
+    if (current.settings.smsMode === 'off' || current.settings.paused) {
+      return res.json({ ok: true, created: 0, skipped: 'motor desligado ou pausado' });
+    }
+    const pending = offers.filter((o) => !current.firstDone[o.leadId]);
+    if (pending.length === 0) return res.json({ ok: true, created: 0 });
+    // Qualquer SMS já trocado com o número (de qualquer data) = não é 1ª mensagem.
+    const threads = await loadSmsThreads(true);
+    const contacted = new Set(threads.filter((t) => t.messages.length > 0).map((t) => t.phone));
+    const { result } = await autopilotStore.update(day, (s) => applyFirstOffers(s, pending, contacted, now));
+    if (result.created > 0) console.log(`Atendimento automático: ${result.created} 1ª(s) mensagem(ns) de lead novo prontas para aprovar`);
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error('Atendimento automático: erro ao preparar 1ª mensagem:', err);
+    return res.status(500).json({ error: 'Não consegui preparar a 1ª mensagem.' });
+  }
+});
 
 app.post('/api/lead-alerts/check', async (req, res) => {
   const alertCfg = getLeadAlertConfig(normalizeUsPhone);
@@ -2920,6 +3656,36 @@ app.post('/api/calendar/connect', requireApiAuth, async (req: AuthenticatedReque
       error: err instanceof Error ? err.message : 'Não foi possível conectar a agenda.',
     });
   }
+});
+
+// Gmail da empresa para o e-mail do atendimento (só "enviar", não lê a caixa).
+app.get('/api/gmail/status', requireApiAuth, async (_req, res) => {
+  try {
+    return res.json(await getGmailStatus());
+  } catch {
+    return res.json({ configured: false, connected: false, senderEmail: null, clientId: '' });
+  }
+});
+
+app.post('/api/gmail/connect', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!code || code.length > 2048) return res.status(400).json({ error: 'Código do Google ausente.' });
+  try {
+    const result = await connectGmailWithCode(code, {
+      connectedByEmail: req.authenticatedUser?.email || '',
+      origin: typeof req.headers.origin === 'string' ? req.headers.origin : null,
+    });
+    console.log(`Gmail do atendimento conectado por ${req.authenticatedUser?.email || 'usuário'}`);
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error('Erro ao conectar Gmail:', err instanceof Error ? err.message : err);
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Não foi possível conectar o Gmail.' });
+  }
+});
+
+app.post('/api/gmail/disconnect', requireApiAuth, async (_req, res) => {
+  await disconnectGmail();
+  return res.json({ ok: true });
 });
 
 app.post('/api/calendar/token', requireApiAuth, async (req, res) => {

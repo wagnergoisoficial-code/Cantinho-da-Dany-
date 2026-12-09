@@ -31,6 +31,9 @@ import { CalendarView } from './components/CalendarView';
 import { DashboardAndHistoryView } from './components/DashboardAndHistoryView';
 import { buildFacebookRecordId, isMetaLeadId, syncMetaCrmForRecord } from './utils/metaCrm';
 import { FollowUpsTodayCard } from './components/FollowUpsTodayCard';
+import { AutopilotCard } from './components/AutopilotCard';
+import { useAutopilotContextSync } from './utils/autopilotContext';
+import { useAutopilotNewLeadsSync } from './utils/autopilotNewLeads';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import CalcCard from './components/CalcCard';
 import {
@@ -50,6 +53,12 @@ import { SmsInboxView } from './components/SmsInboxView';
 import { MessengerInboxView } from './components/MessengerInboxView';
 import { useSmsInbox } from './hooks/useSmsInbox';
 import { useMessengerInbox } from './hooks/useMessengerInbox';
+import {
+  findMessengerThreadForLead,
+  findSmsThreadForLead,
+  getLeadConversationStatus,
+  LeadConversationStatus,
+} from './utils/conversationStatus';
 import { useFacebookLeads } from './hooks/useFacebookLeads';
 import { FacebookLeadsCard } from './components/FacebookLeadsCard';
 import { isTestLead } from './utils/testLead';
@@ -59,7 +68,7 @@ import {
   extractAdCode,
   FacebookLead,
 } from './utils/facebookLeads';
-import { buildFirstSmsDraft, lastOutbound, normalizeUsPhone, SmsChatDraft } from './utils/smsInbox';
+import { buildFirstSmsDraft, lastOutbound, loadLeadLinks, normalizeUsPhone, SmsChatDraft } from './utils/smsInbox';
 import {
   AiPhotoAnalysis,
   FrequencyType,
@@ -77,7 +86,8 @@ import {
   UploadedPhoto,
 } from './types/pricing';
 import { OptionalMapsProvider } from './components/LeadMapsPanel';
-import { calculateQuote, mapRoomsToTierId } from './utils/pricingEngine';
+import { calculateQuote } from './utils/pricingEngine';
+import { applyParsedPayloadToInput } from './utils/leadInputFromParsed';
 import { buildQuoteMessages } from './utils/messageBuilder';
 import {
   addDaysToDateString,
@@ -467,6 +477,42 @@ export default function App() {
     authStatus.authenticated,
     activeTab === 'conversas' && conversasChannel === 'messenger'
   );
+  // Estado da conversa de cada lead (entregue, respondeu, falhou) e o que fazer.
+  const leadConversationStatuses = useMemo(() => {
+    const links = loadLeadLinks();
+    const now = Date.now();
+    const map: Record<string, LeadConversationStatus> = {};
+    for (const lead of history) {
+      map[lead.id] = getLeadConversationStatus(
+        lead,
+        findSmsThreadForLead(lead, smsInbox.threads, links),
+        findMessengerThreadForLead(lead, messengerInbox.threads),
+        now
+      );
+    }
+    return map;
+  }, [history, smsInbox.threads, messengerInbox.threads]);
+  const [smsFocus, setSmsFocus] = useState<{ phone: string; nonce: number } | null>(null);
+  const [messengerFocus, setMessengerFocus] = useState<{ psid: string; nonce: number } | null>(null);
+  const handleOpenConversation = (st: LeadConversationStatus) => {
+    runWithSettingsGuard(() => {
+      if (st.channel === 'messenger' && st.psid) {
+        setMessengerFocus({ psid: st.psid, nonce: Date.now() });
+        setConversasChannel('messenger');
+      } else if (st.phone) {
+        setSmsFocus({ phone: st.phone, nonce: Date.now() });
+        setConversasChannel('sms');
+      }
+      setActiveTab('conversas');
+    });
+  };
+  const handleOpenAutopilotConversation = (phone: string) => {
+    runWithSettingsGuard(() => {
+      setSmsFocus({ phone, nonce: Date.now() });
+      setConversasChannel('sms');
+      setActiveTab('conversas');
+    });
+  };
   // Leads do formulário instantâneo do Facebook (busca na Meta a cada 2 min).
   const facebookLeads = useFacebookLeads(authStatus.authenticated);
   const [openFacebookLeadId, setOpenFacebookLeadId] = useState<string | null>(null);
@@ -501,6 +547,9 @@ export default function App() {
   useEffect(() => {
     saveQuoteHistory(history);
   }, [history]);
+  // Atendimento automático: o motor responde com os mesmos preços e configurações daqui.
+  useAutopilotContextSync(authStatus.authenticated, history, config);
+  useAutopilotNewLeadsSync(authStatus.authenticated, facebookLeads.leads, facebookLeads.marks, config);
 
   useEffect(() => {
     savePotentialHelpers(helpers);
@@ -1139,107 +1188,22 @@ export default function App() {
     payload: Partial<ParsedLeadPayload>,
     sourceBadge: 'Lido em 0,1 s' | 'Lido com IA'
   ) => {
-    const zipCode = (payload.zip_code ?? '').trim();
-    // Link (ex.: página do Facebook) não é cidade: descarta e tenta pelo ZIP.
-    const rawCity = formatOfficialCityName(payload.cidade ?? '');
-    const deducedCity = rawCity || inferConnecticutCityFromZip(zipCode);
-    const formattedCity = deducedCity ? formatOfficialCityName(deducedCity) : '';
-
-    const quartos =
-      typeof payload.quartos === 'number' && Number.isFinite(payload.quartos)
-        ? payload.quartos
-        : null;
-    const banheiros =
-      typeof payload.banheiros === 'number' && Number.isFinite(payload.banheiros)
-        ? payload.banheiros
-        : null;
-    const mappedTierId = mapRoomsToTierId(quartos, banheiros, config.tiers);
-
-    const rawFreq =
-      payload.frequencia && payload.frequencia !== 'nao_informado'
-        ? payload.frequencia
-        : '';
-    const rawTipo =
-      payload.tipo && payload.tipo !== 'nao_informado' ? payload.tipo : '';
-
-    let nextServiceType: ServiceType = input.serviceType;
-    let serviceIdentified = false;
-    if (
-      rawTipo === 'recorrente' ||
-      rawTipo === 'deep_clean' ||
-      rawTipo === 'move_in_out' ||
-      rawTipo === 'visita_avulsa'
-    ) {
-      nextServiceType = rawTipo;
-      serviceIdentified = true;
-    } else if (
-      rawFreq === 'semanal' ||
-      rawFreq === 'quinzenal' ||
-      rawFreq === 'mensal'
-    ) {
-      nextServiceType = 'recorrente';
-      serviceIdentified = true;
-    } else if (rawFreq === 'unica') {
-      nextServiceType = 'primeira_avulsa';
-      serviceIdentified = true;
-    }
-
-    let nextFrequency: FrequencyType = input.frequency;
-    let frequencyIdentified = false;
-    if (
-      rawFreq === 'semanal' ||
-      rawFreq === 'quinzenal' ||
-      rawFreq === 'mensal'
-    ) {
-      nextFrequency = rawFreq;
-      frequencyIdentified = true;
-    }
-
-    const promoActive = Boolean(payload.promocao);
-    const promoPct =
-      promoActive &&
-      typeof payload.promocao_percentual === 'number' &&
-      payload.promocao_percentual > 0
-        ? String(payload.promocao_percentual)
-        : '';
-    const promoLabel = promoActive ? (payload.promocao_nome ?? '').trim() : '';
-
-    const nextMissing = new Set<string>();
-    const nome = (payload.nome ?? '').trim();
-    const telefone = (payload.telefone ?? '').trim();
-    const email = (payload.email ?? '').trim();
-    const dataDesejada = (payload.data_desejada ?? '').trim();
-    const melhorContato = (payload.melhor_contato ?? '').trim();
-    const observacoes = (payload.observacoes ?? '').trim();
-
-    if (!nome) nextMissing.add('clientName');
-    if (!telefone) nextMissing.add('phone');
-    if (!email) nextMissing.add('email');
-    if (!zipCode) nextMissing.add('zipCode');
-    if (!formattedCity) nextMissing.add('city');
-    if (!dataDesejada) nextMissing.add('desiredDate');
-    if (!melhorContato) nextMissing.add('bestContact');
-    if (!mappedTierId) nextMissing.add('selectedTierId');
-    if (!serviceIdentified) nextMissing.add('serviceType');
-    if (nextServiceType === 'recorrente' && !frequencyIdentified) {
-      nextMissing.add('frequency');
-    }
-
+    const { input: nextInput, missing: nextMissing } = applyParsedPayloadToInput(input, payload, config);
     setInput((prev) => ({
       ...prev,
-      clientName: nome,
-      phone: telefone,
-      email,
-      zipCode,
-      city: formattedCity,
-      desiredDate: dataDesejada,
-      bestContact: melhorContato,
-      notes: observacoes,
-      selectedTierId: mappedTierId ?? prev.selectedTierId,
-      serviceType: nextServiceType,
-      frequency: nextFrequency,
-      promoPercent: promoPct,
-      promoName: promoLabel,
+      clientName: nextInput.clientName,
+      phone: nextInput.phone,
+      email: nextInput.email,
+      zipCode: nextInput.zipCode,
+      city: nextInput.city,
+      desiredDate: nextInput.desiredDate,
+      bestContact: nextInput.bestContact,
+      notes: nextInput.notes,
+      selectedTierId: nextInput.selectedTierId,
+      serviceType: nextInput.serviceType,
+      frequency: nextInput.frequency,
+      promoPercent: nextInput.promoPercent,
+      promoName: nextInput.promoName,
     }));
 
     setCustomPrimaryPrice(null);
@@ -1349,11 +1313,27 @@ export default function App() {
           : 'Facebook',
       adCode: lead.origin === 'site' ? '' : extractAdCode(lead.adName),
       streetAddress: buildStreetAddress(lead),
+      leadCreatedAt: lead.createdAt,
     }));
     setLeadPasteText(text);
     setOpenFacebookLeadId(lead.id);
     facebookLeads.mark(lead.id, 'aberto');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Formulário do anúncio que chegou pelo Messenger -> mesma leitura do lead do Facebook.
+  const handleOpenMessengerFormLead = (formText: string, name: string, receivedAt: string) => {
+    runWithSettingsGuard(() => {
+      const { payload } = parseLeadLocally(formText);
+      if (!payload.nome && name) payload.nome = name;
+      setParseLeadError(null);
+      applyParsedLeadPayload(payload, 'Lido em 0,1 s');
+      setInput((prev) => ({ ...prev, origin: 'Facebook', adCode: '', leadCreatedAt: receivedAt }));
+      setLeadPasteText(formText);
+      setOpenFacebookLeadId(null);
+      setActiveTab('calculadora');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
   };
 
   const handleAnalyzePhotos = async () => {
@@ -2218,11 +2198,20 @@ export default function App() {
               <PlatformStats items={platformStats} />
             </div>
             <div className="calc-easy space-y-6 sm:space-y-7">
+            <CalcCard tone="petroleo">
+            <AutopilotCard
+              enabled={authStatus.authenticated}
+              onOpenSmsConversation={handleOpenAutopilotConversation}
+            />
+            </CalcCard>
+
             <CalcCard tone="verde">
             <FollowUpsTodayCard
               leads={history}
               onOpenLead={handleOpenFollowUp}
               onUpdateLead={handleUpdateNegotiationLead}
+              statuses={leadConversationStatuses}
+              onOpenConversation={handleOpenConversation}
             />
             </CalcCard>
 
@@ -2287,7 +2276,7 @@ export default function App() {
                       <p className="text-xs text-slate-500 mt-0.5">
                         {openFacebookLeadId
                           ? 'Lead do Facebook ou do site. Confira os dados abaixo.'
-                          : 'Lead que chegou fora do Meta e do site: grupo do Facebook, WhatsApp, SMS. Cole a mensagem, clique em Preencher e confira tudo aqui.'}
+                          : 'Lead que chegou por outro caminho: anúncio do Facebook, grupo do Facebook, WhatsApp, SMS. Cole a mensagem, clique em Preencher, marque de onde veio e confira tudo aqui.'}
                       </p>
                     </div>
                     {openFacebookLeadId && (
@@ -2493,6 +2482,8 @@ export default function App() {
               calendarIntegration={calendarIntegration}
               autoGenerateLeadId={autoGenerateLeadId}
               onAutoGenerateDone={() => setAutoGenerateLeadId(null)}
+              conversationStatuses={leadConversationStatuses}
+              onOpenConversation={handleOpenConversation}
             />
           </ErrorBoundary>
         )}
@@ -2557,12 +2548,18 @@ export default function App() {
               ))}
             </div>
             {conversasChannel === 'messenger' ? (
-              <MessengerInboxView inbox={messengerInbox} config={config} />
+              <MessengerInboxView
+                inbox={messengerInbox}
+                config={config}
+                focusPsid={messengerFocus}
+                onOpenFormLead={handleOpenMessengerFormLead}
+              />
             ) : (
             <SmsInboxView
               inbox={smsInbox}
               draft={smsChatDraft}
               onDraftConsumed={() => setSmsChatDraft(null)}
+              focusPhone={smsFocus}
               leads={history}
               config={config}
               onUpdateLead={handleUpdateNegotiationLead}
