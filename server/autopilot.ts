@@ -329,11 +329,16 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
     }
   }
 
-  // ---------- 2) envio automático (só no modo automático com espera) ----------
-  if (settings.smsMode === 'auto_delay') {
+  // ---------- 2) envio automático (modo automático) e AGENDADO pela Dany (qualquer modo) ----------
+  const hasScheduled = Object.values(state.items).some((i) => i.status === 'draft' && i.scheduledBy);
+  if (settings.smsMode === 'auto_delay' || hasScheduled) {
     const fresh = await deps.store.read(day);
     const due = Object.values(fresh.items).filter(
-      (i) => i.status === 'draft' && i.sendAfter && Date.parse(i.sendAfter) <= now.getTime()
+      (i) =>
+        i.status === 'draft' &&
+        i.sendAfter &&
+        Date.parse(i.sendAfter) <= now.getTime() &&
+        (i.scheduledBy || fresh.settings.smsMode === 'auto_delay')
     );
     for (const item of due) {
       const thread = byPhone.get(item.phone);
@@ -341,14 +346,15 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       const block = sendBlockReason({
         now,
         window: windowFromSettings(fresh.settings),
-        paused: fresh.settings.paused || fresh.settings.smsMode !== 'auto_delay',
+        paused: fresh.settings.paused || (!item.scheduledBy && fresh.settings.smsMode !== 'auto_delay'),
         sentTodayToContact: fresh.stats.perContact[item.phone] || 0,
         sentTodayTotal: fresh.stats.autoSent,
         dailyCap: fresh.settings.dailyCap,
         perContactCap: fresh.settings.perContactCap,
         previousOutbound: (thread?.messages || []).filter((m) => m.direction === 'out').map((m) => m.body),
         text: item.draftEn,
-        threadChanged: !thread || latestSid !== item.basedOnSid,
+        // 1ª mensagem: muda se já apareceu qualquer SMS com o número.
+        threadChanged: item.kind === 'first' ? Boolean(thread && thread.messages.length > 0) : !thread || latestSid !== item.basedOnSid,
         optedOut: Boolean(fresh.stopped[item.phone]) || Boolean(thread?.optedOut),
         takenOver: isTakenOver(fresh, item.phone, now),
       });
@@ -361,7 +367,10 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
           it.autoBlockedReason = block;
           it.updatedAt = now.toISOString();
           // Fora do horário espera a próxima janela; o resto vira aprovação da Dany.
-          if (!outOfHours) it.sendAfter = null;
+          if (!outOfHours) {
+            it.sendAfter = null;
+            delete it.scheduledBy;
+          }
         });
         continue;
       }
@@ -381,7 +390,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
           const it = s.items[item.id];
           if (it) {
             it.status = 'sent';
-            it.sentBy = 'automático';
+            it.sentBy = it.scheduledBy ? `${it.scheduledBy} (agendado)` : 'automático';
             it.sentSid = sent.sid;
             it.updatedAt = new Date().toISOString();
           }

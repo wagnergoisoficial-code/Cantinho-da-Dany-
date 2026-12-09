@@ -76,6 +76,7 @@ import {
   isWithinSendingWindow,
   windowFromSettings,
   describeWindow,
+  nextWindowOpening,
   type AutoDecision,
   type AutoThread,
 } from './server/autopilotRules.ts';
@@ -3368,7 +3369,7 @@ app.post('/api/autopilot/settings', requireApiAuth, async (req: AuthenticatedReq
       s.settings.updatedBy = req.authenticatedUser?.email || null;
       // Saiu do automático: rascunhos voltam a esperar o clique.
       if (s.settings.smsMode !== 'auto_delay' || s.settings.paused) {
-        for (const it of Object.values(s.items)) if (it.status === 'draft') it.sendAfter = null;
+        for (const it of Object.values(s.items)) if (it.status === 'draft' && !it.scheduledBy) it.sendAfter = null;
       }
     });
     console.log(
@@ -3395,13 +3396,30 @@ app.post('/api/autopilot/items/:id', requireApiAuth, async (req: AuthenticatedRe
       }
       // Lei de CT: mensagem de venda só das 9h às 20h (seg a sáb), também com o clique da Dany.
       const sendWindow = windowFromSettings((await autopilotStore.read(day)).settings);
-      if (!isWithinSendingWindow(now, sendWindow)) {
-        return res.status(409).json({
-          error: `Fora do horário (${describeWindow(sendWindow)}). A mensagem fica guardada aqui: envie quando abrir o horário.`,
-          outsideWindow: true,
-        });
-      }
       const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!isWithinSendingWindow(now, sendWindow)) {
+        // Fora do horário: a Dany já confirmou; agenda para sair sozinho quando abrir o horário.
+        if (!text) return res.status(400).json({ error: 'A mensagem está vazia.' });
+        const blockedText = blockingSendIssue(text);
+        if (blockedText) return res.status(400).json({ error: blockedText });
+        const at = nextWindowOpening(now, sendWindow);
+        const { result: scheduled } = await autopilotStore.update(day, (s) => {
+          const it = s.items[id];
+          if (!it || (it.status !== 'draft' && it.status !== 'needs_dany')) return null;
+          if (s.stopped[it.phone]) return 'stopped';
+          it.draftEn = it.kind === 'first' ? withOptOutNotice(text) : text;
+          it.status = 'draft';
+          it.scheduledBy = who;
+          it.sendAfter = at.toISOString();
+          it.autoBlockedReason = '';
+          it.updatedAt = now.toISOString();
+          return 'ok';
+        });
+        if (scheduled === 'stopped') return res.status(409).json({ error: 'Esta cliente pediu STOP. Envio bloqueado.' });
+        if (!scheduled) return res.status(409).json({ error: 'Este item já foi tratado ou mudou. Atualize a lista.' });
+        console.log(`Atendimento: ${who} agendou SMS para ***${id.slice(-4)} às ${at.toISOString()}`);
+        return res.json({ ok: true, scheduledFor: at.toISOString() });
+      }
       const { result: claimed } = await autopilotStore.update(day, (s) => {
         const it = s.items[id];
         if (!it || (it.status !== 'draft' && it.status !== 'needs_dany')) return null;

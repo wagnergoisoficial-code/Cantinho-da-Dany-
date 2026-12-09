@@ -172,6 +172,16 @@ export function describeWindow(w: SendingWindow): string {
   return `${w.startHour}h às ${w.endHour}h, ${w.days.includes(0) ? 'todos os dias' : 'segunda a sábado'}`;
 }
 
+/** Próximo momento dentro do horário de envio (de 15 em 15 min, até 8 dias). */
+export function nextWindowOpening(now: Date, window: SendingWindow = DEFAULT_WINDOW): Date {
+  const step = 15 * 60_000;
+  let t = Math.ceil(now.getTime() / step) * step;
+  for (let i = 0; i < 8 * 24 * 4; i += 1, t += step) {
+    if (isWithinSendingWindow(new Date(t), window)) return new Date(t);
+  }
+  return new Date(now.getTime() + 24 * 60 * 60_000);
+}
+
 export function isWithinSendingWindow(date: Date, window: SendingWindow = DEFAULT_WINDOW): boolean {
   const { hour, day } = localHourAndDay(date, window.timeZone);
   return window.days.includes(day) && hour >= window.startHour && hour < window.endHour;

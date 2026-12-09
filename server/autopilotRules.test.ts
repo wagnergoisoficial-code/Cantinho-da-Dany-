@@ -158,3 +158,13 @@ test('horário configurável nunca passa do limite da lei de CT (9h às 20h)', a
   assert.equal(isWithinSendingWindow(new Date('2026-12-13T16:00:00Z'), w), true); // domingo 11h
   assert.equal(isWithinSendingWindow(new Date('2026-12-09T23:30:00Z'), w), false); // 18h30
 });
+
+test('nextWindowOpening: próxima abertura do horário', async () => {
+  const { nextWindowOpening, windowFromSettings } = await import('./autopilotRules.ts');
+  // qua 20:30 EST -> qui 9h EST (14:00Z)
+  assert.equal(nextWindowOpening(new Date('2026-12-10T01:30:00Z')).toISOString(), '2026-12-10T14:00:00.000Z');
+  // sáb 21h EST -> seg 9h (domingo fechado)
+  assert.equal(nextWindowOpening(new Date('2026-12-13T02:00:00Z')).toISOString(), '2026-12-14T14:00:00.000Z');
+  const w = windowFromSettings({ windowStartHour: 10, windowEndHour: 18, sendOnSunday: true });
+  assert.equal(nextWindowOpening(new Date('2026-12-13T02:00:00Z'), w).toISOString(), '2026-12-13T15:00:00.000Z');
+});

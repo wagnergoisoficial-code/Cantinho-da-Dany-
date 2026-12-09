@@ -54,6 +54,7 @@ interface AutopilotItem {
   callId?: string;
   callAt?: string;
   sendAfter: string | null;
+  scheduledBy?: string;
   autoBlockedReason: string;
   sentBy: string;
   error: string;
@@ -602,7 +603,8 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                   {item.draftPt && <p className="text-xs text-slate-500">{item.draftPt}</p>}
                   {item.sendAfter && (
                     <p className="text-xs font-semibold text-emerald-800">
-                      Sai sozinho às {timeLabel(item.sendAfter)} se nada mudar. Para impedir, clique em Descartar.
+                      {item.scheduledBy ? 'Agendada: sai' : 'Sai'} sozinha às {timeLabel(item.sendAfter)} se nada mudar
+                      {item.scheduledBy ? ', mesmo com o app fechado' : ''}. Para impedir, clique em Descartar.
                     </p>
                   )}
                   {item.autoBlockedReason && (
@@ -640,12 +642,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                       <Mail className="w-4 h-4" /> Enviar e-mail
                     </button>
                   ))}
-                {isDraft && item.phone && smsBlockedByHour && (
-                  <span className="text-xs font-semibold text-amber-800 self-center">
-                    Fora do horário ({state?.windowLabel || '9h às 20h, seg a sáb'}): fica guardada, envie quando abrir o horário.
-                  </span>
-                )}
-                {isDraft && item.phone && !smsBlockedByHour &&
+                {isDraft && item.phone &&
                   (confirmingId === item.id ? (
                     <button
                       type="button"
@@ -653,7 +650,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                       disabled={busy === item.id || !text.trim()}
                       className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-bold text-white disabled:opacity-50"
                     >
-                      <Check className="w-4 h-4" /> Confirmar envio
+                      <Check className="w-4 h-4" /> {smsBlockedByHour ? 'Confirmar agendamento' : 'Confirmar envio'}
                     </button>
                   ) : (
                     <button
@@ -662,7 +659,10 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                       disabled={busy === item.id || !text.trim()}
                       className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
                     >
-                      <Send className="w-4 h-4" /> Enviar
+                      <Send className="w-4 h-4" />{' '}
+                      {smsBlockedByHour
+                        ? `${item.scheduledBy ? 'Reagendar' : 'Agendar'} para as ${settings?.windowStartHour ?? 9}h`
+                        : 'Enviar'}
                     </button>
                   ))}
                 {item.kind === 'call_request' && !isMessenger && vapi?.hasKey && !item.callAt &&

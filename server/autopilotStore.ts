@@ -74,6 +74,8 @@ export interface AutopilotItem {
   /** Quando o e-mail saiu (ISO). */
   emailSentAt?: string;
   /** Ligação da IA (Vapi): id e quando. */
+  /** A Dany clicou fora do horário: sai sozinho quando abrir o horário (quem confirmou). */
+  scheduledBy?: string;
   callId?: string;
   callAt?: string;
   /** Envio automático só depois desta hora (modo automático com espera). */
