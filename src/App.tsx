@@ -539,8 +539,6 @@ export default function App() {
     saveQuoteHistory(history);
   }, [history]);
   // Atendimento automático: o motor responde com os mesmos preços e configurações daqui.
-  useAutopilotContextSync(authStatus.authenticated, history, config);
-  useAutopilotNewLeadsSync(authStatus.authenticated, facebookLeads.leads, facebookLeads.marks, config);
 
   useEffect(() => {
     savePotentialHelpers(helpers);
@@ -901,6 +899,23 @@ export default function App() {
       handleCreateCalendarEvent,
     ]
   );
+
+  // Agenda para o atendimento automático propor horários reais (só quando sincronizou).
+  const autopilotCalendar = useMemo(
+    () =>
+      calendarIntegration.connected && calendarIntegration.syncSucceeded
+        ? {
+            connected: true,
+            syncSucceeded: true,
+            isLoading: false,
+            error: null,
+            events: calendarIntegration.events,
+          }
+        : null,
+    [calendarIntegration.connected, calendarIntegration.syncSucceeded, calendarIntegration.events]
+  );
+  useAutopilotContextSync(authStatus.authenticated, history, config, autopilotCalendar);
+  useAutopilotNewLeadsSync(authStatus.authenticated, facebookLeads.leads, facebookLeads.marks, config, autopilotCalendar);
 
   // "Recados para o Claude": Manhã e Tarde de cada dia (Não pode / Pode /
   // Pode até N casas), guardados na agenda Google.

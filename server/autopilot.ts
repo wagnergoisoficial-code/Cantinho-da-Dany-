@@ -216,7 +216,9 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
         continue;
       }
       const autoAllowed =
-        settings.smsMode === 'auto_delay' && (decision.kind === 'reply' || settings.autoFollowUps);
+        settings.smsMode === 'auto_delay' &&
+        !decision.assist &&
+        (decision.kind === 'reply' || settings.autoFollowUps);
       newItems.push({
         ...base,
         status: 'draft',

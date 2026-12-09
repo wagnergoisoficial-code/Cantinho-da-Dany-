@@ -89,8 +89,9 @@ test('automático: cliente mandou outra mensagem no meio = não envia o rascunho
   await runAutopilotTick(deps);
   assert.equal(sent.length, 0);
   const s = await store.read('2026-12-09');
-  const open = Object.values(s.items).filter((i) => i.status === 'needs_dany');
-  assert.equal(open.length, 1, 'pedido de desconto vai para a Dany');
+  const open = Object.values(s.items).filter((i) => i.status === 'draft');
+  assert.equal(open.length, 1, 'pedido de desconto: resposta pronta para a Dany');
+  assert.equal(open[0].sendAfter, null, 'objeção de preço nunca sai sozinha');
 });
 
 test('pediu ligação: vai para a Dany e avisa se o aviso estiver ligado', async () => {
