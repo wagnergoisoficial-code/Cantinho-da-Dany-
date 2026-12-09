@@ -321,7 +321,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
       {state && (
         <p className="text-xs text-slate-500">
           Hoje: {state.stats.drafted} preparadas, {state.stats.autoSent} enviadas sozinhas, {state.stats.handoffs} para a Dany
-          {state.stats.callRequests ? `, ${state.stats.callRequests} pediram ligação` : ''}
+          {state.stats.callRequests ? `, ${state.stats.callRequests} ${state.stats.callRequests === 1 ? 'pediu' : 'pediram'} ligação` : ''}
           {state.stats.stops ? `, ${state.stats.stops} STOP` : ''}.
           {state.lastTickAt ? ` Última verificação ${timeLabel(state.lastTickAt)}.` : ''}
           {!state.withinWindow ? ' Fora do horário de envio (9h às 20h, seg a sáb).' : ''}
