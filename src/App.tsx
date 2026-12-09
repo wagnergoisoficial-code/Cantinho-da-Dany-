@@ -34,6 +34,9 @@ import { CalendarView } from './components/CalendarView';
 import { DashboardAndHistoryView } from './components/DashboardAndHistoryView';
 import { buildFacebookRecordId, isMetaLeadId, syncMetaCrmForRecord } from './utils/metaCrm';
 import { FollowUpsTodayCard } from './components/FollowUpsTodayCard';
+import { AutopilotCard } from './components/AutopilotCard';
+import { useAutopilotContextSync } from './utils/autopilotContext';
+import { useAutopilotNewLeadsSync } from './utils/autopilotNewLeads';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import CalcCard from './components/CalcCard';
 import {
@@ -513,6 +516,18 @@ export default function App() {
       setActiveTab('conversas');
     });
   };
+  const handleOpenAutopilotConversation = (phone: string) => {
+    runWithSettingsGuard(() => {
+      if (phone.startsWith('fb:')) {
+        setMessengerFocus({ psid: phone.slice(3), nonce: Date.now() });
+        setConversasChannel('messenger');
+      } else {
+        setSmsFocus({ phone, nonce: Date.now() });
+        setConversasChannel('sms');
+      }
+      setActiveTab('conversas');
+    });
+  };
   // Leads do formulário instantâneo do Facebook (busca na Meta a cada 2 min).
   const facebookLeads = useFacebookLeads(authStatus.authenticated);
   const [openFacebookLeadId, setOpenFacebookLeadId] = useState<string | null>(null);
@@ -547,6 +562,7 @@ export default function App() {
   useEffect(() => {
     saveQuoteHistory(history);
   }, [history]);
+  // Atendimento automático: o motor responde com os mesmos preços e configurações daqui.
 
   useEffect(() => {
     savePotentialHelpers(helpers);
@@ -924,6 +940,22 @@ export default function App() {
         .map((l) => l.id)
     );
   }, [smsInbox.threads, facebookLeads.pending]);
+  // Agenda para o atendimento automático propor horários reais (só quando sincronizou).
+  const autopilotCalendar = useMemo(
+    () =>
+      calendarIntegration.connected && calendarIntegration.syncSucceeded
+        ? {
+            connected: true,
+            syncSucceeded: true,
+            isLoading: false,
+            error: null,
+            events: calendarIntegration.events,
+          }
+        : null,
+    [calendarIntegration.connected, calendarIntegration.syncSucceeded, calendarIntegration.events]
+  );
+  useAutopilotContextSync(authStatus.authenticated, history, config, autopilotCalendar);
+  useAutopilotNewLeadsSync(authStatus.authenticated, facebookLeads.leads, facebookLeads.marks, config, autopilotCalendar);
 
   // "Recados para o Claude": Manhã e Tarde de cada dia (Não pode / Pode /
   // Pode até N casas), guardados na agenda Google.
@@ -2563,6 +2595,13 @@ export default function App() {
               <PlatformStats items={platformStats} />
             </div>
             <div className="calc-easy space-y-6 sm:space-y-7">
+            <CalcCard tone="petroleo">
+            <AutopilotCard
+              enabled={authStatus.authenticated}
+              onOpenSmsConversation={handleOpenAutopilotConversation}
+            />
+            </CalcCard>
+
             <CalcCard tone="verde">
             <FollowUpsTodayCard
               leads={history}
