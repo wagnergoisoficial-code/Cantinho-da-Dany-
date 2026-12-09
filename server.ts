@@ -35,9 +35,6 @@ import {
   findHumanStyleIssues,
   humanizeClientText,
   blockingSendIssue,
-  buildFirstCleaningGiftRule,
-  isFirstCleaningGiftLead,
-  giftAlreadyOffered,
 } from './server/salesPlaybook.ts';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -52,6 +49,16 @@ import {
   initCalendarOAuth,
 } from './server/googleCalendarOAuth.ts';
 import { getFirestore } from 'firebase-admin/firestore';
+import {
+  buildPromotionRule,
+  pickPromotionForLead,
+  promotionAlreadyMentioned,
+  sanitizePromotions,
+  promotionProblems,
+  MAX_PROMOTIONS,
+  type PromotionConfig,
+} from './server/promotionRules.ts';
+import { createPromotionsStore } from './server/promotionsStore.ts';
 import {
   buildCrmEvent,
   createMetaCrmStore,
@@ -1099,12 +1106,13 @@ app.post('/api/generate-negotiation-message', requireApiAuth, async (req, res) =
           `Data limite exata: ${body.concession.deadlineDate}`,
           'REGRA: Cite o valor EXATO em dólar e a data limite. NUNCA escreva "up to" ou "até X%".',
         ].join('\n')
-      : 'Nenhuma concessão ativa (NÃO ofereça desconto nem brinde, fora o BRINDE DA GELADEIRA quando a regra dele autorizar).';
+      : 'Nenhuma concessão ativa (NÃO ofereça desconto nem brinde, fora a PROMOÇÃO ATIVA quando a regra dela autorizar).';
 
-    const giftRule = buildFirstCleaningGiftRule({
-      eligibleLead: isFirstCleaningGiftLead(body.leadCreatedAt),
+    const negotiationPromo = await promotionForBody(body);
+    const giftRule = buildPromotionRule(negotiationPromo, {
       priceAlreadySent: Boolean(body.priceAlreadySent),
-      alreadyOffered: giftAlreadyOffered(prevMsgs),
+      alreadyMentioned: negotiationPromo ? promotionAlreadyMentioned(negotiationPromo, prevMsgs) : false,
+      finalPrimary: pricingCtx.finalPrimary,
     });
 
     const valueArgumentsBlock = buildValueArgumentsInstruction(
@@ -1395,14 +1403,18 @@ app.post('/api/copilot-reply', requireApiAuth, async (req, res) => {
       }
     });
 
+    const copilotPromo = unknownContact ? null : await promotionForBody(body);
     const copilotGiftRule = unknownContact
-      ? 'BRINDE DA GELADEIRA: NÃO vale aqui (contato sem orçamento). PROIBIDO oferecer.'
-      : buildFirstCleaningGiftRule({
-          eligibleLead: isFirstCleaningGiftLead(body.leadCreatedAt),
+      ? 'PROMOÇÃO: NÃO vale aqui (contato sem orçamento). PROIBIDO oferecer brinde, desconto ou promoção.'
+      : buildPromotionRule(copilotPromo, {
           priceAlreadySent: Boolean(body.priceAlreadySent),
-          alreadyOffered:
-            giftAlreadyOffered(prevMsgs) ||
-            giftAlreadyOffered(chronologicalHistory.map((t) => t.sentReplyEn || '')),
+          alreadyMentioned: copilotPromo
+            ? promotionAlreadyMentioned(copilotPromo, [
+                ...prevMsgs,
+                ...chronologicalHistory.map((t) => t.sentReplyEn || ''),
+              ])
+            : false,
+          finalPrimary: pricingCtx.finalPrimary,
         });
 
     const twoHourPkg =
@@ -2893,6 +2905,71 @@ function getServerFirestore() {
 }
 
 const leadAlertStore = createFirestoreStore(getServerFirestore);
+const promotionsStore = createPromotionsStore(getServerFirestore);
+
+/** Promoção que vale para o lead deste pedido (Configurações > Promoções). */
+async function promotionForBody(body: {
+  leadCreatedAt?: unknown;
+  serviceType?: unknown;
+  extrasIncluded?: unknown;
+}): Promise<PromotionConfig | null> {
+  try {
+    const { promotions } = await promotionsStore.load();
+    const service = typeof body.serviceType === 'string' ? body.serviceType : '';
+    const extras = Array.isArray(body.extrasIncluded)
+      ? body.extrasIncluded.filter((e): e is string => typeof e === 'string')
+      : [];
+    // Move-in/out já inclui geladeira, forno e armários por dentro.
+    if (/move/i.test(service)) extras.push('geladeira', 'forno', 'armarios');
+    return pickPromotionForLead(promotions, {
+      leadCreatedAt: typeof body.leadCreatedAt === 'string' ? body.leadCreatedAt : null,
+      extrasIncluded: extras,
+      isSingleTask: /visita avulsa/i.test(service),
+    });
+  } catch (err) {
+    console.warn('Promoções indisponíveis; mensagem sai sem promoção.', err);
+    return null;
+  }
+}
+
+// Promoções (Configurações > Promoções): o app lê e salva por aqui.
+app.get('/api/promotions', requireApiAuth, async (_req, res) => {
+  try {
+    const snap = await promotionsStore.load(true);
+    return res.json({ ...snap, max: MAX_PROMOTIONS });
+  } catch (err) {
+    console.error('Erro ao ler promoções:', err);
+    return res.status(500).json({ error: 'Não consegui ler as promoções agora.' });
+  }
+});
+
+app.put('/api/promotions', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  const raw = (req.body || {}) as { promotions?: unknown };
+  if (!Array.isArray(raw.promotions)) {
+    return res.status(400).json({ error: 'Lista de promoções inválida.' });
+  }
+  if (raw.promotions.length > MAX_PROMOTIONS) {
+    return res.status(400).json({ error: `No máximo ${MAX_PROMOTIONS} promoções.` });
+  }
+  const clean = sanitizePromotions(raw.promotions);
+  const broken = clean
+    .filter((p) => p.active)
+    .map((p) => ({ name: p.name, problems: promotionProblems(p) }))
+    .filter((p) => p.problems.length > 0);
+  if (broken.length > 0) {
+    return res.status(400).json({
+      error: `Falta completar a promoção "${broken[0].name}": ${broken[0].problems.join(', ')}.`,
+    });
+  }
+  try {
+    const snap = await promotionsStore.save(clean, req.authenticatedUser?.email || '');
+    console.log(`Promoções salvas por ${req.authenticatedUser?.email || 'usuário'} (${clean.length}, ativas ${clean.filter((p) => p.active).length})`);
+    return res.json({ ...snap, max: MAX_PROMOTIONS });
+  } catch (err) {
+    console.error('Erro ao salvar promoções:', err);
+    return res.status(500).json({ error: 'Não consegui salvar as promoções agora. Tente de novo.' });
+  }
+});
 const metaCrmStore = createMetaCrmStore(getServerFirestore);
 
 async function sendOwnerAlertSms(to: string, text: string) {
