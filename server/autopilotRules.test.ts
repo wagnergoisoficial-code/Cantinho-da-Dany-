@@ -147,3 +147,14 @@ test('objeção de preço vira resposta pronta (assist), nunca automática', () 
   assert.equal(d.kind, 'reply');
   assert.equal(d.assist, true);
 });
+
+test('horário configurável nunca passa do limite da lei de CT (9h às 20h)', async () => {
+  const { windowFromSettings } = await import('./autopilotRules.ts');
+  assert.deepEqual([windowFromSettings({ windowStartHour: 7, windowEndHour: 22 }).startHour, windowFromSettings({ windowStartHour: 7, windowEndHour: 22 }).endHour], [9, 20]);
+  const w = windowFromSettings({ windowStartHour: 10, windowEndHour: 18, sendOnSunday: true });
+  assert.equal(w.startHour, 10);
+  assert.equal(w.endHour, 18);
+  assert.ok(w.days.includes(0));
+  assert.equal(isWithinSendingWindow(new Date('2026-12-13T16:00:00Z'), w), true); // domingo 11h
+  assert.equal(isWithinSendingWindow(new Date('2026-12-09T23:30:00Z'), w), false); // 18h30
+});

@@ -27,6 +27,9 @@ interface AutopilotSettings {
   autoSendDelayMinutes: number;
   emailFooterAddress: string;
   messengerEnabled: boolean;
+  windowStartHour: number;
+  windowEndHour: number;
+  sendOnSunday: boolean;
   autoCallOnRequest: boolean;
   dailyCap: number;
   perContactCap: number;
@@ -65,6 +68,7 @@ interface AutopilotStateDto {
   lastTickAt: string | null;
   lastTickSummary: string;
   withinWindow: boolean;
+  windowLabel?: string;
   problem: string;
   contextUpdatedAt: string | null;
   contextLeads: number;
@@ -228,7 +232,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
   const changeMode = (mode: SmsMode) => {
     if (mode === 'auto_delay') {
       const ok = window.confirm(
-        `Ligar o modo AUTOMÁTICO?\n\nAs respostas simples vão sair SOZINHAS para as clientes, ${state?.settings.autoSendDelayMinutes ?? 2} minuto(s) depois de prontas, só das 9h às 20h (seg a sáb). Desconto, reclamação, agendamento, "me liga" e STOP continuam com a Dany.\n\nVocê pode voltar para "Aprovar com 1 clique" ou "Pausar tudo" a qualquer hora.`
+        `Ligar o modo AUTOMÁTICO?\n\nAs respostas simples vão sair SOZINHAS para as clientes, ${state?.settings.autoSendDelayMinutes ?? 2} minuto(s) depois de prontas, só no horário de envio (${state?.windowLabel || '9h às 20h, seg a sáb'}). Desconto, reclamação, agendamento, "me liga" e STOP continuam com a Dany.\n\nVocê pode voltar para "Aprovar com 1 clique" ou "Pausar tudo" a qualquer hora.`
       );
       if (!ok) return;
     }
@@ -288,7 +292,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                 ? 'Desligado.'
                 : settings.smsMode === 'approve'
                 ? 'Prepara as respostas. Nada sai sem o seu clique.'
-                : `Respostas simples saem sozinhas após ${settings.autoSendDelayMinutes ?? 2} min (9h às 20h).`
+                : `Respostas simples saem sozinhas após ${settings.autoSendDelayMinutes ?? 2} min (${state?.windowLabel || '9h às 20h'}).`
               : 'Carregando…'}
           </p>
         </div>
@@ -361,6 +365,46 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
               ))}
             </select>
           </label>
+          <label className="inline-flex items-center gap-2" title="Lei de Connecticut: mensagem e ligação de venda só das 9h às 20h no horário da cliente.">
+            <span className="font-medium text-slate-700">Horário de envio:</span>
+            <select
+              id="autopilotWindowStart"
+              value={settings.windowStartHour ?? 9}
+              disabled={busy === 'settings'}
+              onChange={(e) => saveSettings({ windowStartHour: Number(e.target.value) })}
+              className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            >
+              {[9, 10, 11, 12].map((h) => (
+                <option key={h} value={h}>
+                  {h}h
+                </option>
+              ))}
+            </select>
+            <span>às</span>
+            <select
+              id="autopilotWindowEnd"
+              value={settings.windowEndHour ?? 20}
+              disabled={busy === 'settings'}
+              onChange={(e) => saveSettings({ windowEndHour: Number(e.target.value) })}
+              className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            >
+              {[17, 18, 19, 20].map((h) => (
+                <option key={h} value={h}>
+                  {h}h
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-slate-500">(lei de CT: 9h às 20h no máximo)</span>
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(settings.sendOnSunday)}
+              disabled={busy === 'settings'}
+              onChange={(e) => saveSettings({ sendOnSunday: e.target.checked })}
+            />
+            Enviar também no domingo
+          </label>
           {settings.smsMode === 'auto_delay' && (
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
@@ -389,7 +433,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
           {state.stats.callRequests ? `, ${state.stats.callRequests} ${state.stats.callRequests === 1 ? 'pediu' : 'pediram'} ligação` : ''}
           {state.stats.stops ? `, ${state.stats.stops} STOP` : ''}.
           {state.lastTickAt ? ` Última verificação ${timeLabel(state.lastTickAt)}.` : ''}
-          {!state.withinWindow ? ' Fora do horário de envio (9h às 20h, seg a sáb).' : ''}
+          {!state.withinWindow ? ` Fora do horário de envio (${state.windowLabel || '9h às 20h, seg a sáb'}).` : ''}
         </p>
       )}
 
@@ -504,7 +548,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                 disabled={busy === 'settings'}
                 onChange={(e) => saveSettings({ autoCallOnRequest: e.target.checked })}
               />
-              Quando a cliente pedir ligação, a IA liga sozinha (9h às 20h)
+              Quando a cliente pedir ligação, a IA liga sozinha (no horário de envio)
             </label>
           )}
         </div>
@@ -598,7 +642,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                   ))}
                 {isDraft && item.phone && smsBlockedByHour && (
                   <span className="text-xs font-semibold text-amber-800 self-center">
-                    Fora do horário (9h às 20h, seg a sáb): fica guardada, envie a partir das 9h.
+                    Fora do horário ({state?.windowLabel || '9h às 20h, seg a sáb'}): fica guardada, envie quando abrir o horário.
                   </span>
                 )}
                 {isDraft && item.phone && !smsBlockedByHour &&

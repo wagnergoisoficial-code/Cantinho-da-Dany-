@@ -74,6 +74,8 @@ import {
 import {
   buildConversationTurns,
   isWithinSendingWindow,
+  windowFromSettings,
+  describeWindow,
   type AutoDecision,
   type AutoThread,
 } from './server/autopilotRules.ts';
@@ -3345,7 +3347,8 @@ app.get('/api/autopilot/state', requireApiAuth, async (_req, res) => {
       lastTickSummary: state.lastTickSummary,
       stoppedCount: Object.keys(state.stopped).length,
       takeover: state.takeover,
-      withinWindow: isWithinSendingWindow(now),
+      withinWindow: isWithinSendingWindow(now, windowFromSettings(state.settings)),
+      windowLabel: describeWindow(windowFromSettings(state.settings)),
       problem: autopilotCanRun(),
       contextUpdatedAt: ctx.updatedAt,
       contextLeads: Object.keys(ctx.leads || {}).length,
@@ -3391,9 +3394,10 @@ app.post('/api/autopilot/items/:id', requireApiAuth, async (req: AuthenticatedRe
         return res.status(400).json({ error: 'O envio precisa ser confirmado por uma pessoa.' });
       }
       // Lei de CT: mensagem de venda só das 9h às 20h (seg a sáb), também com o clique da Dany.
-      if (!isWithinSendingWindow(now)) {
+      const sendWindow = windowFromSettings((await autopilotStore.read(day)).settings);
+      if (!isWithinSendingWindow(now, sendWindow)) {
         return res.status(409).json({
-          error: 'Fora do horário (9h às 20h, segunda a sábado). A mensagem fica guardada aqui: envie a partir das 9h.',
+          error: `Fora do horário (${describeWindow(sendWindow)}). A mensagem fica guardada aqui: envie quando abrir o horário.`,
           outsideWindow: true,
         });
       }
@@ -3439,7 +3443,10 @@ app.post('/api/autopilot/items/:id', requireApiAuth, async (req: AuthenticatedRe
     }
     if (action === 'call_ai') {
       if (body.humanConfirmed !== true) return res.status(400).json({ error: 'A ligação precisa ser confirmada por uma pessoa.' });
-      if (!isWithinSendingWindow(now)) return res.status(409).json({ error: 'Fora do horário (9h às 20h, seg a sáb). Ligue depois.' });
+      const callWindow = windowFromSettings((await autopilotStore.read(day)).settings);
+      if (!isWithinSendingWindow(now, callWindow)) {
+        return res.status(409).json({ error: `Fora do horário (${describeWindow(callWindow)}). Ligue depois.` });
+      }
       const { result: claimed } = await autopilotStore.update(day, (s) => {
         const it = s.items[id];
         if (!it || it.phone.startsWith('fb:')) return 'missing';

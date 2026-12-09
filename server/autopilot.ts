@@ -13,6 +13,7 @@
 import {
   decideForThread,
   isWithinSendingWindow,
+  windowFromSettings,
   sendBlockReason,
   type AutoDecision,
   type AutoThread,
@@ -296,7 +297,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
     deps.placeCall &&
     settings.autoCallOnRequest &&
     settings.smsMode === 'auto_delay' &&
-    isWithinSendingWindow(now)
+    isWithinSendingWindow(now, windowFromSettings(settings))
   ) {
     for (const item of alerts.filter((i) => i.kind === 'call_request' && !i.phone.startsWith('fb:')).slice(0, 2)) {
       const { result: claimed } = await deps.store.update(day, (s) => {
@@ -339,6 +340,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       const latestSid = thread ? [...thread.messages].sort((a, b) => a.at.localeCompare(b.at)).pop()?.sid : '';
       const block = sendBlockReason({
         now,
+        window: windowFromSettings(fresh.settings),
         paused: fresh.settings.paused || fresh.settings.smsMode !== 'auto_delay',
         sentTodayToContact: fresh.stats.perContact[item.phone] || 0,
         sentTodayTotal: fresh.stats.autoSent,
@@ -352,7 +354,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       });
       if (block) {
         result.autoBlocked += 1;
-        const outOfHours = !isWithinSendingWindow(now);
+        const outOfHours = !isWithinSendingWindow(now, windowFromSettings(fresh.settings));
         await deps.store.update(day, (s) => {
           const it = s.items[item.id];
           if (!it || it.status !== 'draft') return;
