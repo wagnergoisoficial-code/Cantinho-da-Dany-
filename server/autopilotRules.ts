@@ -16,7 +16,10 @@ export interface AutoMessage {
 }
 
 export interface AutoThread {
+  /** +1... para SMS; "fb:<psid>" para Messenger. */
   phone: string;
+  /** Nome que o canal mostra (Messenger). */
+  name?: string;
   messages: AutoMessage[];
   optedOut: boolean;
 }

@@ -499,8 +499,13 @@ export default function App() {
   };
   const handleOpenAutopilotConversation = (phone: string) => {
     runWithSettingsGuard(() => {
-      setSmsFocus({ phone, nonce: Date.now() });
-      setConversasChannel('sms');
+      if (phone.startsWith('fb:')) {
+        setMessengerFocus({ psid: phone.slice(3), nonce: Date.now() });
+        setConversasChannel('messenger');
+      } else {
+        setSmsFocus({ phone, nonce: Date.now() });
+        setConversasChannel('sms');
+      }
       setActiveTab('conversas');
     });
   };
