@@ -265,6 +265,15 @@ export default function App() {
   const [calendarLoggingIn, setCalendarLoggingIn] = useState(false);
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
+  useEffect(() => {
+    // O servidor avisa quando não consegue ler a autorização guardada da agenda.
+    const onStoreError = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail) setCalendarError(`Agenda: ${detail}`);
+    };
+    window.addEventListener('dany-calendar-store-error', onStoreError);
+    return () => window.removeEventListener('dany-calendar-store-error', onStoreError);
+  }, []);
   const [calendars, setCalendars] = useState<GoogleCalendarListItem[]>([]);
   const [selectedCalendarId, setSelectedCalendarId] =
     useState<string>('primary');
