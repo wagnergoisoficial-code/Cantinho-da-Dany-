@@ -434,6 +434,8 @@ export function findUnverifiedAvailabilityViolations(
 
 export interface ComplianceValidationOptions {
   calendarVerified?: boolean;
+  /** Limite de palavras (padrão 60; a 1ª mensagem com o brinde da geladeira vai até 72). */
+  maxWords?: number;
 }
 
 export function validatePortugueseCompliance(
@@ -461,8 +463,9 @@ export function validateNegotiationCompliance(
   const wordCount = countWords(englishMessage);
   const violations: string[] = [];
 
-  if (wordCount > 60) {
-    violations.push(`Mensagem com ${wordCount} palavras (máximo permitido: 60).`);
+  const maxWords = options.maxWords ?? 60;
+  if (wordCount > maxWords) {
+    violations.push(`Mensagem com ${wordCount} palavras (máximo permitido: ${maxWords}).`);
   }
 
   violations.push(...validateSimplePunctuation(englishMessage));

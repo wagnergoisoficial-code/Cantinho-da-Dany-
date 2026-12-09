@@ -98,6 +98,7 @@ export const MessageAndHistoryLayer: React.FC<MessageAndHistoryLayerProps> = ({
     english,
     portuguese,
     wordCount,
+    maxWords,
     allViolations,
     missingName,
     missingFieldAlerts,
@@ -162,10 +163,10 @@ export const MessageAndHistoryLayer: React.FC<MessageAndHistoryLayerProps> = ({
 
         <span
           className={`text-xs font-mono tabular-nums ${
-            wordCount > 60 ? 'text-red-600 font-semibold' : 'text-slate-500'
+            wordCount > maxWords ? 'text-red-600 font-semibold' : 'text-slate-500'
           }`}
         >
-          {wordCount}/60 palavras
+          {wordCount}/{maxWords} palavras
         </span>
       </div>
 
