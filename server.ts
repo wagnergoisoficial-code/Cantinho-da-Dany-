@@ -541,7 +541,7 @@ interface NegotiationMessageRequestBody {
   /** Recados para o Claude: dias bloqueados/liberados e recado do Wagner/Dany. */
   ownerOrders?: string;
   previousOutboundMessages?: string[];
-  /** Data em que o lead chegou (ISO). Brinde da geladeira só para leads de 08/12/2026 em diante. */
+  /** Data em que o lead chegou (ISO). Decide se a promoção ativa vale para o lead. */
   leadCreatedAt?: string;
   concession?: {
     type: string;
@@ -609,7 +609,7 @@ function buildProhibitedCopyRules(
   return [
     'Tom 100% humano de mensagem de celular (SMS/WhatsApp): inglês americano natural, frases curtas, contrações (I\'m, you\'re, it\'s, you\'d, we\'ll), educado e direto.',
     'Texto corrido em 1 ou 2 parágrafos curtos. PROIBIDO usar listas ou marcadores.',
-    'PROIBIDO listar serviços ou extras não solicitados pela cliente (nunca mencione Airbnb, escritório, loja, pós-obra, organização, move-in/out, deep clean, forno, geladeira, armários, janelas ou roupa de cama se a cliente não perguntou por isso). Única exceção: o BRINDE DA GELADEIRA, só quando a regra do brinde abaixo autorizar.',
+    'PROIBIDO listar serviços ou extras não solicitados pela cliente (nunca mencione Airbnb, escritório, loja, pós-obra, organização, move-in/out, deep clean, forno, geladeira, armários, janelas ou roupa de cama se a cliente não perguntou por isso). Única exceção: a PROMOÇÃO ATIVA das Configurações, só quando a regra da promoção abaixo autorizar.',
     'PROIBIDO nas mensagens em inglês e na tradução em português: asterisco (*), travessão (— e –), marcadores (•), reticências (... ou …), hashtags (#), emojis e negrito (** ou __).',
     'Use APENAS pontuação normal de celular: ponto (.), vírgula (,), ponto de interrogação (?) e no máximo UM ponto de exclamação (!) na mensagem inteira.',
     'Máximo 60 palavras e UMA ÚNICA pergunta no final da mensagem.',
