@@ -239,6 +239,7 @@
 .tema-escuro .bg-slate-50\/60 { background-color: rgb(13 21 35 / 0.7); }
 .tema-escuro .bg-slate-50\/70 { background-color: rgb(13 21 35 / 0.8); }
 .tema-escuro .bg-slate-100 { background-color: var(--te-raise); }
+.tema-escuro .bg-slate-100\/90 { background-color: var(--te-inset); }
 .tema-escuro .bg-slate-200 { background-color: var(--te-raise-2); }
 .tema-escuro .bg-slate-300 { background-color: #34455f; }
 .tema-escuro .bg-slate-800 { background-color: #334155; }
@@ -261,6 +262,7 @@
 .tema-escuro .text-\[\#1877F2\] { color: #6aa8ff; }
 .tema-escuro .border-slate-100 { border-color: var(--te-line-soft); }
 .tema-escuro .border-slate-200 { border-color: var(--te-line); }
+.tema-escuro .border-slate-200\/70 { border-color: var(--te-line); }
 .tema-escuro .border-slate-200\/80 { border-color: var(--te-line); }
 .tema-escuro .border-slate-200\/90 { border-color: var(--te-line); }
 .tema-escuro .border-slate-300 { border-color: var(--te-line-strong); }

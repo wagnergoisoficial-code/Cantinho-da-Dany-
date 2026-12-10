@@ -67,6 +67,7 @@ const rules = {
   'bg-slate-50/60': 'background-color: rgb(13 21 35 / 0.7)',
   'bg-slate-50/70': 'background-color: rgb(13 21 35 / 0.8)',
   'bg-slate-100': 'background-color: var(--te-raise)',
+  'bg-slate-100/90': 'background-color: var(--te-inset)',
   'bg-slate-200': 'background-color: var(--te-raise-2)',
   'bg-slate-300': 'background-color: #34455f',
   'bg-slate-800': 'background-color: #334155',
@@ -91,6 +92,7 @@ const rules = {
   // bordas
   'border-slate-100': 'border-color: var(--te-line-soft)',
   'border-slate-200': 'border-color: var(--te-line)',
+  'border-slate-200/70': 'border-color: var(--te-line)',
   'border-slate-200/80': 'border-color: var(--te-line)',
   'border-slate-200/90': 'border-color: var(--te-line)',
   'border-slate-300': 'border-color: var(--te-line-strong)',
