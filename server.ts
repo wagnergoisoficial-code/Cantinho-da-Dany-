@@ -77,6 +77,7 @@ import {
   windowFromSettings,
   describeWindow,
   nextWindowOpening,
+  isStopMessage,
   type AutoDecision,
   type AutoThread,
 } from './server/autopilotRules.ts';
@@ -2518,7 +2519,8 @@ function isOptedOut(messages: SmsMessageDto[]): boolean {
   for (const m of messages) {
     if (m.direction !== 'in') continue;
     const kw = smsKeyword(m.body);
-    if (SMS_OPT_OUT_KEYWORDS.has(kw)) optedOut = true;
+    // STOP exato ou frase livre ("please stop texting me"), igual ao atendimento automático.
+    if (SMS_OPT_OUT_KEYWORDS.has(kw) || isStopMessage(m.body)) optedOut = true;
     else if (SMS_OPT_IN_KEYWORDS.has(kw)) optedOut = false;
   }
   return optedOut;
@@ -3541,6 +3543,7 @@ app.post('/api/autopilot/items/:id', requireApiAuth, async (req: AuthenticatedRe
         const it = s.items[id];
         if (!it || it.phone.startsWith('fb:')) return 'missing';
         if (s.stopped[it.phone]) return 'stopped';
+        if (it.kind !== 'call_request') return 'not_requested';
         if (it.callAt) return 'already';
         it.callAt = 'calling';
         return { ...it };
@@ -3548,6 +3551,7 @@ app.post('/api/autopilot/items/:id', requireApiAuth, async (req: AuthenticatedRe
       if (claimed === 'missing') return res.status(404).json({ error: 'Item não encontrado.' });
       if (claimed === 'stopped') return res.status(409).json({ error: 'Esta cliente pediu STOP. Não ligar.' });
       if (claimed === 'already') return res.status(409).json({ error: 'A IA já ligou para esta cliente.' });
+      if (claimed === 'not_requested') return res.status(409).json({ error: 'A IA só liga para quem pediu ligação.' });
       try {
         const call = await autopilotPlaceCall(claimed);
         await autopilotStore.update(day, (s) => {
