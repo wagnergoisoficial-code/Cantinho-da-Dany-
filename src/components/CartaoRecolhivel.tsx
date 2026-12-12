@@ -110,7 +110,7 @@ export default function CartaoRecolhivel({
             data-cartao={id}
             className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:border-[#0B6273] hover:text-[#0B6273]"
           >
-            Fechar <span className="hidden sm:inline">{titulo}</span>
+            Fechar <span className="recolhivel-topo-titulo hidden sm:inline">{titulo}</span>
             <ChevronUp className="w-5 h-5" />
           </button>
         </div>

@@ -32,14 +32,17 @@ export interface CalcCardRecolher {
 export default function CalcCard({
   tone,
   recolher,
+  className = '',
   children,
 }: {
   tone: CalcCardTone;
   recolher?: CalcCardRecolher;
+  /** Classes extras da caixa (ex.: ordem no celular). */
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="calc-card" data-tone={tone}>
+    <div className={`calc-card ${className}`.trim()} data-tone={tone}>
       {recolher ? (
         <CartaoRecolhivel {...recolher} dentroDeCalcCard>
           {children}

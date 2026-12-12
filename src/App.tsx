@@ -2328,13 +2328,17 @@ export default function App() {
             />
             </CalcCard>
 
+            {/* Celular: lead, fotos, preço, proposta (uma coluna, ordem pelo order-*).
+                Computador (xl): à esquerda lead, fotos e proposta (a parte comprida,
+                com mais largura para o texto); à direita o preço, fixo enquanto rola
+                (cabe na tela). Assim as duas colunas não deixam buraco vazio. */}
             <div
               id="maisDetalhes"
-              className="grid grid-cols-1 xl:grid-cols-12 gap-7 sm:gap-8 items-start"
+              className="grid grid-cols-1 xl:grid-cols-12 gap-7 sm:gap-8 xl:gap-7 items-start"
             >
-              {/* Coluna esquerda: entrada de dados e análise de fotos */}
-              <div className="xl:col-span-7 space-y-7 sm:space-y-8 min-w-0">
+              <div className="contents xl:block xl:col-span-7 xl:space-y-7 min-w-0">
                 <CalcCard
+                  className="order-1 xl:order-none"
                   tone="rosa"
                   recolher={{
                     id: 'calc-lead-avulso',
@@ -2471,6 +2475,7 @@ export default function App() {
                 </CalcCard>
 
                 <CalcCard
+                  className="order-2 xl:order-none"
                   tone="amarelo"
                   recolher={{
                     id: 'calc-fotos',
@@ -2494,11 +2499,51 @@ export default function App() {
                   }
                 />
                 </CalcCard>
+                <CalcCard
+                  className="order-4 xl:order-none"
+                  tone="indigo"
+                  recolher={{
+                    id: 'calc-proposta',
+                    titulo: 'Proposta pronta',
+                    abertoPorPadrao: true,
+                  }}
+                >
+                <MessageAndHistoryLayer
+                  input={input}
+                  calc={calc}
+                  finalPrimaryPrice={finalPrimaryPrice}
+                  finalRecurringPrice={finalRecurringPrice}
+                  deepCleanRangeMarginPercent={config.deepCleanRangeMarginPercent}
+                  servedCities={config.servedCities}
+                  cityFixedDays={config.cityFixedDays}
+                  calendarAvailability={calculatorCalendarAvailability}
+                  onChangeDays={(day1, day2) =>
+                    setInput((prev) => ({
+                      ...prev,
+                      dayOption1: day1,
+                      dayOption2: day2,
+                    }))
+                  }
+                  onSaveToHistory={handleSaveToHistory}
+                  onSaveAndOpenConversation={handleSaveAndOpenConversation}
+                  onOpenLastSavedConversation={
+                    lastSavedLeadId
+                      ? () => handleOpenNegotiation(lastSavedLeadId)
+                      : undefined
+                  }
+                  justSaved={justSaved}
+                  saveError={saveError}
+                  teamWhatsAppNumbers={config.teamWhatsAppNumbers}
+                  onSendViaChat={handleSendQuoteViaChat}
+                  chatBlockedReason={chatBlockedReason}
+                  chatLastSent={lastOutbound(quotePhoneThread)}
+                />
+                </CalcCard>
               </div>
 
-              {/* Coluna direita fixa (sticky no desktop): resumo do orçamento + proposta pronta */}
-              <div className="xl:col-span-5 xl:sticky xl:top-[84px] space-y-7 sm:space-y-8 min-w-0">
+              <div className="contents xl:block xl:col-span-5 xl:sticky xl:top-[84px] min-w-0">
                 <CalcCard
+                  className="order-3 xl:order-none"
                   tone="verde"
                   recolher={{
                     id: 'calc-preco',
@@ -2538,45 +2583,6 @@ export default function App() {
                 />
                 </CalcCard>
 
-                <CalcCard
-                  tone="indigo"
-                  recolher={{
-                    id: 'calc-proposta',
-                    titulo: 'Proposta pronta',
-                    abertoPorPadrao: true,
-                  }}
-                >
-                <MessageAndHistoryLayer
-                  input={input}
-                  calc={calc}
-                  finalPrimaryPrice={finalPrimaryPrice}
-                  finalRecurringPrice={finalRecurringPrice}
-                  deepCleanRangeMarginPercent={config.deepCleanRangeMarginPercent}
-                  servedCities={config.servedCities}
-                  cityFixedDays={config.cityFixedDays}
-                  calendarAvailability={calculatorCalendarAvailability}
-                  onChangeDays={(day1, day2) =>
-                    setInput((prev) => ({
-                      ...prev,
-                      dayOption1: day1,
-                      dayOption2: day2,
-                    }))
-                  }
-                  onSaveToHistory={handleSaveToHistory}
-                  onSaveAndOpenConversation={handleSaveAndOpenConversation}
-                  onOpenLastSavedConversation={
-                    lastSavedLeadId
-                      ? () => handleOpenNegotiation(lastSavedLeadId)
-                      : undefined
-                  }
-                  justSaved={justSaved}
-                  saveError={saveError}
-                  teamWhatsAppNumbers={config.teamWhatsAppNumbers}
-                  onSendViaChat={handleSendQuoteViaChat}
-                  chatBlockedReason={chatBlockedReason}
-                  chatLastSent={lastOutbound(quotePhoneThread)}
-                />
-                </CalcCard>
               </div>
             </div>
             </div>
