@@ -1839,8 +1839,8 @@ export default function App() {
       subtitle: 'Monte a proposta com tabela oficial e copie pronta em inglês.',
     },
     negociacao: {
-      title: 'Negociação e Leads',
-      subtitle: 'Follow-ups do dia, conversas e Copiloto comercial.',
+      title: 'Leads',
+      subtitle: 'Quem precisa de resposta hoje e todos os seus leads.',
     },
     agenda: {
       title: 'Google Agenda',
@@ -1886,7 +1886,7 @@ export default function App() {
     },
     {
       id: 'negociacao',
-      label: 'Negociação',
+      label: 'Leads',
       mobileLabel: 'Leads',
       icon: MessageSquare,
       badgeCount: dueTodayCount,

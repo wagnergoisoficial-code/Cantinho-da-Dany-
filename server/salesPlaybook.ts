@@ -147,6 +147,7 @@ export function humanizeClientText(raw: string, isPortuguese = false): string {
     .replace(/\bI['’]?d be (?:happy|glad|delighted) to\b/gi, "I'd love to")
     .replace(/\b(this is|it['’]s|from|I['’]m|I am)\s+Dani\b/gi, '$1 Dany')
     .replace(/\bDani(\s+(?:from|here|at|da|aqui)\b)/g, 'Dany$1')
+    .replace(/(é a|sou a)\s+Dani\b/gi, '$1 Dany')
     .replace(/\bdeep[-\s]?cleaning\b/gi, 'first cleaning')
     .replace(/\bdeep[-\s]?clean\b/gi, 'first cleaning')
     .replace(/\s*[—–]\s*/g, ', ')
