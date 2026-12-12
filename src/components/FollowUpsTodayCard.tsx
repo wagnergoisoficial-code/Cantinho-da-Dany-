@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, Clock, MessageCircle, Send, X } from 'lucide-react';
+import { CalendarClock, ChevronDown, Clock, MessageCircle, Send, X } from 'lucide-react';
 import { LeadQuoteRecord } from '../types/pricing';
 import {
   addDaysToDateString,
@@ -21,6 +21,9 @@ import { ConversationStatusBadge } from './ConversationStatusBadge';
  *
  * Cada linha mostra o estado da conversa (entregue, respondeu, falhou) lido
  * do Twilio/Messenger. Quem respondeu sai da lista e vai para "Responderam".
+ *
+ * Fica escondido atrás do botão "Remark" (fechado ao abrir o app). O botão
+ * mostra quantos dá para mandar agora e quantos responderam.
  */
 
 interface FollowUpsTodayCardProps {
@@ -103,6 +106,8 @@ export const FollowUpsTodayCard: React.FC<FollowUpsTodayCardProps> = ({
   }).length;
   const [confirmStopId, setConfirmStopId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  // Fechado por padrão: o cartão fica escondido atrás do botão "Remark".
+  const [open, setOpen] = useState(false);
 
   const hour = connecticutHour();
   const outsideHours = hour < 8 || hour >= 21;
@@ -126,17 +131,39 @@ export const FollowUpsTodayCard: React.FC<FollowUpsTodayCardProps> = ({
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="w-full flex items-center justify-between gap-3 text-left rounded-lg -m-1 p-1 hover:bg-slate-50"
+      >
+        <span className="min-w-0">
+          <span className="calc-card-title text-lg font-semibold text-slate-900 flex items-center gap-2">
             <CalendarClock className="w-5 h-5 text-[#0B6273]" />
-            Mandar hoje
+            Remark
             {readyCount > 0 && (
               <span className="text-sm font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800">
                 {readyCount}
               </span>
             )}
-          </h2>
+          </span>
+          <span className="block text-sm text-slate-600">
+            Mandar hoje: Dia 1, Dia 3 e Dia 7
+            {replies.length > 0 && (
+              <span className="font-semibold text-emerald-800"> · {replies.length} responderam</span>
+            )}
+          </span>
+        </span>
+        <span className="shrink-0 inline-flex items-center gap-1 text-sm font-semibold text-[#0B6273]">
+          {open ? 'Fechar' : 'Abrir'}
+          <ChevronDown className={`w-5 h-5 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </span>
+      </button>
+
+      {open && (
+      <>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
           <p className="text-sm text-slate-600">
             Quem recebeu orçamento e não respondeu. O app já deixa a mensagem pronta: Dia 1, Dia 3 e
             Dia 7. Para sozinho quando a cliente responde.
@@ -294,6 +321,8 @@ export const FollowUpsTodayCard: React.FC<FollowUpsTodayCardProps> = ({
         >
           {showAll ? 'Mostrar menos' : `Ver todos (${due.length})`}
         </button>
+      )}
+      </>
       )}
     </section>
   );
