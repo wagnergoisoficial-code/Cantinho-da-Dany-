@@ -20,6 +20,35 @@ import {
   withRegion,
 } from '../utils/driveTimes';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import {
+  getPermanentCalendarStatus,
+  subscribePermanentCalendarStatus,
+} from '../utils/googleCalendarAuth';
+
+/** Linha pequena que diz se a agenda fica conectada sozinha e o que falta. */
+const PermanentConnectionHint: React.FC = () => {
+  const [status, setStatus] = useState(getPermanentCalendarStatus);
+  useEffect(
+    () => subscribePermanentCalendarStatus(() => setStatus(getPermanentCalendarStatus())),
+    []
+  );
+  if (!status.checked) return null;
+  let text: string;
+  let tone = 'text-amber-800 bg-amber-50 border-amber-200';
+  if (!status.configured) {
+    text =
+      'Conexão fixa desligada: falta a chave GOOGLE_OAUTH_CLIENT_SECRET nos Secrets do AI Studio. Sem ela o Google pede login toda vez.';
+  } else if (status.reconnectReason) {
+    text = `${status.reconnectReason} Toque em "Sign in with Google" com a conta da agenda da Dany.`;
+  } else if (!status.connected) {
+    text =
+      'Toque uma vez em "Sign in with Google" com a conta da agenda da Dany. Depois fica conectada sozinha.';
+    tone = 'text-sky-800 bg-sky-50 border-sky-200';
+  } else {
+    return null;
+  }
+  return <p className={`text-[11px] border rounded-md px-2.5 py-1.5 ${tone}`}>{text}</p>;
+};
 
 interface SmartScheduleSuggestionsProps {
   leadCity: string;
@@ -322,6 +351,7 @@ export const SmartScheduleSuggestions: React.FC<SmartScheduleSuggestionsProps> =
             calendarIntegration.isLoggingIn ? 'Conectando...' : 'Sign in with Google'
           }
         />
+        <PermanentConnectionHint />
         {calendarIntegration.error && (
           <p className="text-xs text-red-700">{calendarIntegration.error}</p>
         )}
