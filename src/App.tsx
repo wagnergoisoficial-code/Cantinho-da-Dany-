@@ -42,6 +42,7 @@ import { useAutopilotContextSync } from './utils/autopilotContext';
 import { useAutopilotNewLeadsSync, useQuoteConfigSync } from './utils/autopilotNewLeads';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import CalcCard from './components/CalcCard';
+import CartaoRecolhivel, { abrirCartoes } from './components/CartaoRecolhivel';
 import {
   PlatformStats,
   platformStatIcons,
@@ -1189,6 +1190,7 @@ export default function App() {
   };
 
   const resetQuoteAndOpenCalculator = () => {
+    abrirCartoes(['calc-lead-avulso', 'calc-preco', 'calc-proposta']);
     setInput({
       ...INITIAL_LEAD_STATE,
       dayOption1: config.defaultDayOption1 || 'Tuesday',
@@ -1327,6 +1329,7 @@ export default function App() {
   // (campos do formulário já vêm separados). O orçamento aparece no cartão
   // "Orçamento em 30 segundos"; a Dani envia com "Enviar pelo chat".
   const handleOpenFacebookLead = (lead: FacebookLead) => {
+    abrirCartoes(['calc-lead-avulso', 'calc-preco', 'calc-proposta']);
     const text = buildLeadTextForParser(lead);
     const { payload } = parseLeadLocally(text);
     setParseLeadError(null);
@@ -2277,7 +2280,24 @@ export default function App() {
             />
             </CalcCard>
 
-            <CalcCard tone="laranja">
+            <CalcCard
+              tone="laranja"
+              recolher={
+                // Sem lista ligada o cartão some; aí não mostra o botão.
+                facebookLeads.configured === true || facebookLeads.pending.some(isTestLead)
+                  ? {
+                      id: 'calc-leads-facebook',
+                      titulo: 'Leads novos (Facebook e site)',
+                      abertoPorPadrao: false,
+                      resumo:
+                        facebookLeads.pending.length > 0
+                          ? `${facebookLeads.pending.length} ${facebookLeads.pending.length === 1 ? 'lead novo' : 'leads novos'}${leadResponses.noReply.length > 0 ? ` · ${leadResponses.noReply.length} sem resposta` : ''}`
+                          : 'Nenhum lead novo',
+                      alerta: facebookLeads.pending.length > 0,
+                    }
+                  : undefined
+              }
+            >
             <FacebookLeadsCard
               state={facebookLeads}
               onOpenLead={handleOpenFacebookLead}
@@ -2286,7 +2306,14 @@ export default function App() {
             />
             </CalcCard>
 
-            <CalcCard tone="azul">
+            <CalcCard
+              tone="azul"
+              recolher={{
+                id: 'calc-recados-claude',
+                titulo: 'Recados para o Claude',
+                resumo: 'Manhã/Tarde de cada dia e recados',
+              }}
+            >
             <ClaudeOrdersPanel
               calendarConnected={calendarIntegration.connected}
               controls={claudeDayControls}
@@ -2307,7 +2334,15 @@ export default function App() {
             >
               {/* Coluna esquerda: entrada de dados e análise de fotos */}
               <div className="xl:col-span-7 space-y-7 sm:space-y-8 min-w-0">
-                <CalcCard tone="rosa">
+                <CalcCard
+                  tone="rosa"
+                  recolher={{
+                    id: 'calc-lead-avulso',
+                    titulo: openFacebookLeadId ? 'Lead aberto da lista' : 'Lead avulso',
+                    abertoPorPadrao: false,
+                    resumo: input.clientName ? `Cliente: ${input.clientName}` : 'Colar mensagem e preencher dados',
+                  }}
+                >
                 <section
                   id="leadAvulsoCard"
                   className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5"
@@ -2416,11 +2451,16 @@ export default function App() {
                     {quotePhoneE164 && (
                       <button
                         type="button"
-                        onClick={() =>
-                          document
-                            .getElementById('orcamento-rapido')
-                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                        }
+                        onClick={() => {
+                          abrirCartoes(['calc-proposta']);
+                          window.setTimeout(
+                            () =>
+                              document
+                                .getElementById('orcamento-rapido')
+                                ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                            50
+                          );
+                        }}
                         className="inline-flex items-center justify-center h-9 px-3.5 rounded-xl bg-[#0C232B] text-white text-xs font-semibold hover:bg-[#123844] whitespace-nowrap shrink-0"
                       >
                         Ir para a mensagem
@@ -2430,7 +2470,18 @@ export default function App() {
                 </section>
                 </CalcCard>
 
-                <CalcCard tone="amarelo">
+                <CalcCard
+                  tone="amarelo"
+                  recolher={{
+                    id: 'calc-fotos',
+                    titulo: 'Análise das fotos',
+                    resumo:
+                      photos.length > 0
+                        ? `${photos.length} ${photos.length === 1 ? 'foto' : 'fotos'}${analysis ? ' · analisadas' : ' · falta analisar'}`
+                        : 'Nenhuma foto ainda',
+                    alerta: photos.length > 0 && !analysis,
+                  }}
+                >
                 <PhotoAnalysisLayer
                   photos={photos}
                   analysis={analysis}
@@ -2447,7 +2498,14 @@ export default function App() {
 
               {/* Coluna direita fixa (sticky no desktop): resumo do orçamento + proposta pronta */}
               <div className="xl:col-span-5 xl:sticky xl:top-[84px] space-y-7 sm:space-y-8 min-w-0">
-                <CalcCard tone="verde">
+                <CalcCard
+                  tone="verde"
+                  recolher={{
+                    id: 'calc-preco',
+                    titulo: 'Preço do orçamento',
+                    abertoPorPadrao: true,
+                  }}
+                >
                 <PricingEngineLayer
                   calc={calc}
                   serviceType={input.serviceType}
@@ -2480,7 +2538,14 @@ export default function App() {
                 />
                 </CalcCard>
 
-                <CalcCard tone="indigo">
+                <CalcCard
+                  tone="indigo"
+                  recolher={{
+                    id: 'calc-proposta',
+                    titulo: 'Proposta pronta',
+                    abertoPorPadrao: true,
+                  }}
+                >
                 <MessageAndHistoryLayer
                   input={input}
                   calc={calc}
@@ -2527,7 +2592,18 @@ export default function App() {
               onResetScope={() => setActiveTab('calculadora')}
             >
               <div className="calc-easy">
-                <CalcCard tone="petroleo">
+                <CalcCard
+                  tone="petroleo"
+                  recolher={
+                    authStatus.authenticated
+                      ? {
+                          id: 'auto-atendimento',
+                          titulo: 'Atendimento automático',
+                          abertoPorPadrao: true,
+                        }
+                      : undefined
+                  }
+                >
                   <AutopilotCard
                     enabled={authStatus.authenticated}
                     onOpenSmsConversation={handleOpenAutopilotConversation}
@@ -2576,22 +2652,17 @@ export default function App() {
             {/* Dias perto da cliente: saiu da Calcular (só visual). A
                 escolha dos dias da mensagem continua no App
                 (calculatorSmartSchedule), com cidade/ZIP da Calcular. */}
-            <details className="calc-easy mb-6 group rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-4 sm:px-5 select-none">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
-                  <MapPin className="h-6 w-6" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-lg font-bold text-slate-900">Dias perto da cliente</span>
-                  <span className="block text-base text-slate-600">
-                    {input.city || input.zipCode
-                      ? `Cliente da Calcular: ${[input.city, input.zipCode].filter(Boolean).join(' · ')}`
-                      : 'Toque para ver os dias que vão na mensagem'}
-                  </span>
-                </span>
-                <ChevronDown className="h-6 w-6 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="border-t border-slate-100 px-2 pb-3 pt-2 sm:px-3">
+            <CartaoRecolhivel
+              id="agenda-perto-cliente"
+              titulo="Dias perto da cliente"
+              icone={MapPin}
+              className="calc-easy mb-6"
+              resumo={
+                input.city || input.zipCode
+                  ? `Cliente da Calcular: ${[input.city, input.zipCode].filter(Boolean).join(' · ')}`
+                  : 'Toque para ver os dias que vão na mensagem'
+              }
+            >
                 <SmartScheduleSuggestions
                 leadCity={input.city}
                 leadZip={input.zipCode}
@@ -2606,8 +2677,7 @@ export default function App() {
                 ownerAllowedKeys={claudeOwnerDays.allowed}
                 footerHint='Os dias marcados "Na mensagem" já vão na proposta para a cliente. Nada é marcado na agenda sozinho: quando a cliente confirmar, salve o lead e clique em "Agendar limpeza" na aba Leads.'
               />
-              </div>
-            </details>
+            </CartaoRecolhivel>
 
             <CalendarView
               connected={Boolean(calendarToken)}

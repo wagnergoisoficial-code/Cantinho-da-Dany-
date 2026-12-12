@@ -126,7 +126,8 @@
 /* Cartão no estilo plataforma: fundo branco, borda fina, linha de cor no
  * topo e ícone do título na cor do cartão. Cada cartão continua com a sua
  * cor para ficar fácil separar um do outro. */
-.calc-card > * {
+.calc-card > *,
+.calc-card > .recolhivel-corpo > * {
   position: relative;
   background-color: #ffffff !important;
   border: 1px solid #e2e8f0 !important;
@@ -135,6 +136,32 @@
   box-shadow:
     0 1px 2px rgba(15, 23, 42, 0.04),
     0 6px 20px -8px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Corpo do cartão recolhível: não cria caixa própria (o cartão de dentro
+ * continua com a moldura de sempre). Fechado = escondido, mas montado. */
+.recolhivel-corpo { display: contents; }
+.recolhivel-corpo[hidden] { display: none !important; }
+
+/* Botão "Fechar" em cima de um cartão aberto e a caixa do corpo: não viram cartão. */
+.calc-card > .recolhivel-corpo.recolhivel-corpo,
+.tema-escuro .calc-card > .recolhivel-corpo.recolhivel-corpo {
+  background-color: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.calc-card > .recolhivel-topo.recolhivel-topo,
+.tema-escuro .calc-card > .recolhivel-topo.recolhivel-topo {
+  background-color: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  margin-bottom: 0.5rem;
+}
+
+/* Cartão fechado com coisa nova: borda laranja. */
+.recolhivel-alerta {
+  border-color: #fb923c !important;
+  box-shadow: 0 0 0 2px rgb(251 146 60 / 0.35) !important;
 }
 
 /* Ícone ao lado do título ganha um selo com a cor do cartão. */
@@ -255,7 +282,8 @@
 .tema-escuro .calc-card[data-tone='indigo']  { --tone: #818cf8; --tone-bg: rgb(129 140 248 / 0.14); --tone-border: rgb(129 140 248 / 0.4); }
 
 /* Cartão escuro com contorno na cor dele: fica bem separado do vizinho. */
-.tema-escuro .calc-card > * {
+.tema-escuro .calc-card > *,
+.tema-escuro .calc-card > .recolhivel-corpo > * {
   background-color: var(--te-card) !important;
   border: 1px solid var(--tone-border) !important;
   border-top: 3px solid var(--tone) !important;

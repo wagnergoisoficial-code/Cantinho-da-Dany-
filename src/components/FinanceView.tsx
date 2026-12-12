@@ -38,6 +38,7 @@ import {
 import { PaymentForm, PaymentFormValue } from './PaymentForm';
 import { addDaysToDateKey } from '../utils/clientReminders';
 import type { FinanceCloudState } from '../hooks/useFinanceJobs';
+import CartaoRecolhivel from './CartaoRecolhivel';
 
 interface FinanceViewProps {
   jobs: FinanceJob[];
@@ -357,6 +358,7 @@ export function FinanceView({
       </section>
 
       {/* Números do dia */}
+      <CartaoRecolhivel id="caixa-numeros-dia" titulo="Números do dia" resumo={`${doneCount} de ${houses.length} casas limpas`}>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {dayTiles.map((t) => {
           const Icon = t.icon;
@@ -378,8 +380,10 @@ export function FinanceView({
           );
         })}
       </div>
+      </CartaoRecolhivel>
 
       {/* Semana e mês */}
+      <CartaoRecolhivel id="caixa-semana-mes" titulo="Entrou na semana e no mês" resumo={`Mês: ${formatDollars(summary.month.received)}`}>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
         {[
           {
@@ -436,9 +440,11 @@ export function FinanceView({
           </div>
         ))}
       </div>
+      </CartaoRecolhivel>
 
       {/* Falta receber */}
       {toReceive.count > 0 && (
+        <CartaoRecolhivel id="caixa-falta-receber" titulo="Falta receber" abertoPorPadrao resumo={`${toReceive.count} ${toReceive.count === 1 ? "casa" : "casas"}`} alerta>
         <section className="bg-white border border-amber-200 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-amber-100">
             <h3 className="text-base font-bold text-slate-900 inline-flex items-center gap-2">
@@ -489,9 +495,11 @@ export function FinanceView({
             ))}
           </ul>
         </section>
+        </CartaoRecolhivel>
       )}
 
       {/* Lista de casas do dia */}
+      <CartaoRecolhivel id="caixa-casas-dia" titulo="Casas do dia" abertoPorPadrao resumo={`${houses.length} ${houses.length === 1 ? "casa" : "casas"} · ${doneCount} limpas`}>
       <section className="bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-slate-100">
           <h3 className="text-base font-bold text-slate-900">Casas do dia</h3>
@@ -691,8 +699,10 @@ export function FinanceView({
           "Entrou" soma o dinheiro recebido (serviço + gorjeta) no dia em que entrou. Casa limpa sem pagamento fica em "Falta receber".
         </p>
       </section>
+      </CartaoRecolhivel>
 
       {onUpsertHelperPayment && (
+        <CartaoRecolhivel id="caixa-pagar-helper" titulo="Pagamento de Helpers">
         <HelperPaymentsSection
           payments={helperPayments}
           onUpsert={onUpsertHelperPayment}
@@ -704,9 +714,11 @@ export function FinanceView({
           monthFrom={summary.monthFrom}
           userEmail={userEmail}
         />
+        </CartaoRecolhivel>
       )}
 
       {onUpsertCashEntry && (
+        <CartaoRecolhivel id="caixa-entradas-saidas" titulo="Entradas e saídas">
         <CashFlowSection
           jobs={jobs}
           helperPayments={helperPayments}
@@ -718,9 +730,12 @@ export function FinanceView({
           monthFrom={summary.monthFrom}
           userEmail={userEmail}
         />
+        </CartaoRecolhivel>
       )}
 
+      <CartaoRecolhivel id="caixa-fechamento-mes" titulo="Fechamento do mês">
       <MonthReportSection jobs={jobs} helperPayments={helperPayments} entries={cashEntries} todayKey={todayKey} />
+      </CartaoRecolhivel>
     </div>
   );
 }

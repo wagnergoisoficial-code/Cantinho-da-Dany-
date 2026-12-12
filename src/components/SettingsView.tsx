@@ -22,6 +22,7 @@ import {
   getTwoSuggestedDateOptions,
   normalizeWeekdayName,
 } from '../utils/dateOptions';
+import CartaoRecolhivel from './CartaoRecolhivel';
 
 interface SettingsViewProps {
   config: PricingConfig;
@@ -160,6 +161,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* Backup e Restauração */}
+      <CartaoRecolhivel id="ajustes-backup" titulo="Backup e restauração">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
@@ -230,8 +232,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </section>
+      </CartaoRecolhivel>
 
       {/* WhatsApp da equipe (números ficam só neste navegador, nunca no código) */}
+      <CartaoRecolhivel id="ajustes-whatsapp" titulo="WhatsApp da equipe">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
         <div className="border-b border-slate-100 pb-3">
           <h2 className="text-lg font-semibold text-slate-900">
@@ -303,8 +307,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </section>
+      </CartaoRecolhivel>
 
       {/* Link do Google Reviews (fica só neste navegador, nunca no código) */}
+      <CartaoRecolhivel id="ajustes-google-reviews" titulo="Link do Google Reviews">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
         <div className="border-b border-slate-100 pb-3">
           <h2 className="text-lg font-semibold text-slate-900">
@@ -339,8 +345,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         ) : null}
       </section>
+      </CartaoRecolhivel>
 
       {/* Endereço de partida (fica só neste aparelho, nunca no código) */}
+      <CartaoRecolhivel id="ajustes-endereco" titulo="Endereço de partida (casa)">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
         <div className="border-b border-slate-100 pb-3">
           <h2 className="text-lg font-semibold text-slate-900">
@@ -369,8 +377,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         )}
       </section>
+      </CartaoRecolhivel>
 
       {/* Fatos da empresa (fonte única da IA) */}
+      <CartaoRecolhivel id="ajustes-fatos" titulo="Fatos da empresa">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
@@ -410,7 +420,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           className="w-full p-3.5 rounded-lg border border-slate-300 bg-slate-50/40 text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0B6273]/25 focus:border-[#0B6273]"
         />
       </section>
+      </CartaoRecolhivel>
 
+      <CartaoRecolhivel id="ajustes-tabela" titulo="Tabela de preços">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div>
@@ -504,9 +516,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </table>
         </div>
       </section>
+      </CartaoRecolhivel>
 
       {/* Move-in/out + Extras + Visita avulsa */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        <CartaoRecolhivel id="ajustes-extras" titulo="Extras e Move-in/Move-out">
         <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
           <h3 className="text-base font-semibold text-slate-900 border-b border-slate-100 pb-3">
             Extras e Move-in/Move-out (US$)
@@ -744,7 +758,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         </section>
+        </CartaoRecolhivel>
 
+        <CartaoRecolhivel id="ajustes-visita-avulsa" titulo="Visita avulsa">
         <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
           <h3 className="text-base font-semibold text-slate-900 border-b border-slate-100 pb-3">
             Visita avulsa (US$ fixo, sem outra limpeza)
@@ -848,10 +864,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           </div>
         </section>
+        </CartaoRecolhivel>
       </div>
 
       {/* Configurações do Módulo Negociação */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        <CartaoRecolhivel id="ajustes-negociacao" titulo="Regras de Negociação e Pacote 2 Horas">
         <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
           <div className="border-b border-slate-100 pb-3">
             <h3 className="text-base font-semibold text-slate-900">
@@ -1347,9 +1365,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         </section>
+        </CartaoRecolhivel>
 
+        <CartaoRecolhivel id="ajustes-promocoes" titulo="Promoções">
         <PromotionsSettings />
+        </CartaoRecolhivel>
 
+        <CartaoRecolhivel id="ajustes-promo-sazonal" titulo="Promoção sazonal">
         <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
@@ -1462,6 +1484,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         </section>
+        </CartaoRecolhivel>
       </div>
     </div>
   );
