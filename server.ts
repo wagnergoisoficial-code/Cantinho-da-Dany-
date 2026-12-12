@@ -4443,10 +4443,20 @@ app.post('/api/calendar/connect', requireApiAuth, async (req: AuthenticatedReque
   }
   const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : null;
   try {
-    const token = await connectCalendarWithCode(code, {
-      connectedByEmail: req.authenticatedUser?.email || '',
-      origin: originHeader,
-    });
+    // Responde sempre em JSON antes de o provedor cortar o pedido.
+    let overallTimer: NodeJS.Timeout | undefined;
+    const token = await Promise.race([
+      connectCalendarWithCode(code, {
+        connectedByEmail: req.authenticatedUser?.email || '',
+        origin: originHeader,
+      }),
+      new Promise<never>((_, reject) => {
+        overallTimer = setTimeout(
+          () => reject(new Error('O servidor demorou demais para conectar a agenda (mais de 40 s).')),
+          40_000
+        );
+      }),
+    ]).finally(() => clearTimeout(overallTimer));
     return res.json({
       accessToken: token.accessToken,
       expiresAt: token.expiresAt,

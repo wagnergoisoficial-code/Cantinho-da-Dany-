@@ -119,8 +119,39 @@ function storeRef() {
   return firestore.collection(STORE_COLLECTION).doc(STORE_DOC);
 }
 
+// O banco às vezes não responde (credencial do servidor, rede). Sem limite de
+// tempo o pedido fica parado até o provedor cortar e o app só vê um erro vazio.
+const STORE_TIMEOUT_MS = 10_000;
+
+export class CalendarStoreError extends Error {}
+
+function withStoreTimeout<T>(promise: Promise<T>, action: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new CalendarStoreError(
+            `O banco do servidor (Firestore) não respondeu ao ${action} a agenda.`
+          )
+        ),
+      STORE_TIMEOUT_MS
+    );
+  });
+  return Promise.race([
+    promise.catch((err: unknown) => {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error(`Firestore falhou ao ${action} a agenda:`, detail);
+      throw new CalendarStoreError(
+        `O banco do servidor (Firestore) recusou ${action} a agenda: ${detail.slice(0, 160)}`
+      );
+    }),
+    timeout,
+  ]).finally(() => clearTimeout(timer));
+}
+
 async function readGrant(): Promise<StoredCalendarGrant | null> {
-  const snap = await storeRef().get();
+  const snap = await withStoreTimeout(storeRef().get(), 'ler');
   if (!snap.exists) return null;
   const data = snap.data() as Partial<StoredCalendarGrant> | undefined;
   if (!data?.encryptedRefreshToken) return null;
@@ -145,11 +176,18 @@ interface GoogleTokenResponse {
 }
 
 export async function postToken(params: Record<string, string>): Promise<GoogleTokenResponse> {
-  const response = await fetch(TOKEN_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(params).toString(),
-  });
+  let response: Response;
+  try {
+    response = await fetch(TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(params).toString(),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    console.error('Google token endpoint sem resposta:', err instanceof Error ? err.message : err);
+    return { error: 'network_error', error_description: 'Google não respondeu.' };
+  }
   const data = (await response.json().catch(() => ({}))) as GoogleTokenResponse;
   if (!response.ok && !data.error) {
     data.error = `http_${response.status}`;
@@ -178,7 +216,10 @@ async function fetchCalendarEmail(accessToken: string): Promise<string | null> {
   try {
     const response = await fetch(
       'https://www.googleapis.com/calendar/v3/calendars/primary',
-      { headers: { Authorization: `Bearer ${accessToken}` } }
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10_000),
+      }
     );
     if (!response.ok) return null;
     const data = (await response.json()) as { id?: string };
@@ -233,6 +274,24 @@ export async function connectCalendarWithCode(
   }
 
   if (!tokens.refresh_token) {
+    // O Google só manda o refresh token no primeiro aceite. Se a autorização
+    // antiga ainda está guardada e funciona, reaproveita em vez de dar erro.
+    const existing = await readGrant().catch(() => null);
+    if (existing) {
+      try {
+        decrypt(existing.encryptedRefreshToken);
+        const calendarEmailExisting =
+          emailFromIdToken(tokens.id_token) || existing.calendarEmail;
+        cachedToken = {
+          accessToken: tokens.access_token,
+          expiresAt: Date.now() + (Number(tokens.expires_in) || 3600) * 1000,
+          calendarEmail: calendarEmailExisting,
+        };
+        return cachedToken;
+      } catch {
+        // chave mudou: segue para o aviso abaixo
+      }
+    }
     // O Google só manda o refresh token no primeiro aceite. Se não veio,
     // a conta já tinha dado acesso antes: precisa remover e conectar de novo.
     throw new Error(
@@ -250,7 +309,7 @@ export async function connectCalendarWithCode(
     scope: tokens.scope || '',
     connectedAt: new Date().toISOString(),
   };
-  await storeRef().set(grant);
+  await withStoreTimeout(storeRef().set(grant), 'guardar');
 
   cachedToken = {
     accessToken: tokens.access_token,
@@ -323,16 +382,23 @@ export async function getCalendarConnectionStatus(): Promise<{
   connected: boolean;
   calendarEmail: string | null;
   connectedAt: string | null;
+  storeError?: string;
 }> {
   if (!isCalendarOAuthConfigured()) {
     return { configured: false, connected: false, calendarEmail: null, connectedAt: null };
   }
-  const grant = await readGrant().catch(() => null);
+  let storeError: string | undefined;
+  const grant = await readGrant().catch((err: unknown) => {
+    // Antes este erro sumia e o app achava que a agenda "não estava conectada".
+    storeError = err instanceof Error ? err.message : String(err);
+    return null;
+  });
   return {
     configured: true,
     connected: Boolean(grant),
     calendarEmail: grant?.calendarEmail || null,
     connectedAt: grant?.connectedAt || null,
+    ...(storeError ? { storeError } : {}),
   };
 }
 
