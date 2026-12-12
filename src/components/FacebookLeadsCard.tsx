@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { BarChart3, Bell, Facebook, FlaskConical, Loader2, RefreshCw, Trash2, X, Zap } from 'lucide-react';
 import { askNotificationPermission, notificationsSupported } from '../utils/newLeadAlert';
 import { FacebookLeadsState } from '../hooks/useFacebookLeads';
-import { FacebookLead, formatLeadAge } from '../utils/facebookLeads';
+import { cityFromZip, FacebookLead, formatLeadAge, stripLinks } from '../utils/facebookLeads';
 import { isTestLead } from '../utils/testLead';
 import { LeadResponsesState } from '../hooks/useLeadResponses';
 import { LeadRespondedButton } from './LeadRespondedButton';
@@ -166,8 +166,8 @@ export const FacebookLeadsCard: React.FC<FacebookLeadsCardProps> = ({ state, onO
 
       <ul className="space-y-2">
         {visible.map((lead) => {
-          const place = [lead.city, lead.zip].filter(Boolean).join(' ');
-          const details = lead.answers.map((a) => a.answer).filter(Boolean).join(' · ');
+          const place = [lead.city || cityFromZip(lead.zip), lead.zip].filter(Boolean).join(' ');
+          const details = lead.answers.map((a) => stripLinks(a.answer)).filter(Boolean).join(' · ');
           const isOpen = openLeadId === lead.id;
           const isTest = isTestLead(lead);
           return (

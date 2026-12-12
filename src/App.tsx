@@ -1348,7 +1348,12 @@ export default function App() {
     setLeadPasteText(text);
     setOpenFacebookLeadId(lead.id);
     facebookLeads.mark(lead.id, 'aberto');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    // Leva direto ao cartão do orçamento (a lista de leads fica acima dele).
+    window.setTimeout(() => {
+      const card = document.getElementById('orcamento-rapido');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 50);
   };
 
   // Formulário do anúncio que chegou pelo Messenger -> mesma leitura do lead do Facebook.

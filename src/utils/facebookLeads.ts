@@ -1,3 +1,5 @@
+import { ZIP_COORDS_RAW } from '../data/zipCoordinates';
+
 /**
  * Leads do formulário instantâneo do Facebook (Lead Ads).
  * Os leads ficam na Meta (fonte da verdade); o servidor busca e o aparelho só
@@ -82,16 +84,40 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+// Links (ex.: facebook.com/... de conversas no Messenger) não ajudam o orçamento.
+const URL_RE = /\b(?:https?:\/\/|www\.)\S+|\b[\w.-]+\.(?:com|net|org)\/\S*/gi;
+
+export function stripLinks(text: string): string {
+  return oneLine(text.replace(URL_RE, ' ')).replace(/^[\s·,;|-]+|[\s·,;|-]+$/g, '');
+}
+
+let zipCityCache: Map<string, string> | null = null;
+
+/** Cidade pelo ZIP usando a tabela completa de CT/NY (o formulário só pede ZIP). */
+export function cityFromZip(zipRaw: string): string {
+  const zip = (zipRaw || '').replace(/\D/g, '').slice(0, 5);
+  if (zip.length < 5) return '';
+  if (!zipCityCache) {
+    zipCityCache = new Map();
+    for (const line of ZIP_COORDS_RAW.split('\n')) {
+      const parts = line.trim().split('|');
+      if (parts.length >= 4 && parts[0]) zipCityCache.set(parts[0], parts[3]);
+    }
+  }
+  return zipCityCache.get(zip) || '';
+}
+
 /** Monta o texto no formato que o leitor de lead da calculadora já entende. */
 export function buildLeadTextForParser(lead: FacebookLead): string {
   const lines: string[] = [];
   if (lead.name) lines.push(`Full name: ${oneLine(lead.name)}`);
   if (lead.phone) lines.push(`Phone: ${oneLine(lead.phone)}`);
   if (lead.email) lines.push(`Email: ${oneLine(lead.email)}`);
-  if (lead.city) lines.push(`City: ${oneLine(lead.city)}`);
+  const city = oneLine(lead.city) || cityFromZip(lead.zip);
+  if (city) lines.push(`City: ${city}`);
   if (lead.zip) lines.push(`ZIP code: ${oneLine(lead.zip)}`);
   for (const { question, answer } of lead.answers) {
-    const a = oneLine(answer);
+    const a = stripLinks(answer);
     if (!a) continue;
     if (isSimpleQuestion(question)) {
       lines.push(`${oneLine(question).replace(/:/g, ' ')}: ${a}`);
