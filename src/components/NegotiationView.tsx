@@ -45,6 +45,7 @@ import { HelpersManager } from './HelpersManager';
 import { ConversationStatusBadge } from './ConversationStatusBadge';
 import { LeadConversationStatus } from '../utils/conversationStatus';
 import CartaoRecolhivel from './CartaoRecolhivel';
+import { NOME_ETAPA, nomeEtapa, tempoFacil } from '../utils/nomesSimples';
 
 export type NegotiationSubTab = 'hoje' | 'todos' | 'painel' | 'ajudantes';
 
@@ -287,97 +288,77 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
       (o) => o.id === lead.objection
     )?.label;
     const minutes = getMinutesSinceCreated(lead.createdAt);
+    const pricing = resolveLeadPricingFromEngine(lead, config);
 
+    // Cartão simples: nome grande, situação em palavras fáceis, preço e o
+    // próximo passo. Detalhes (casa, origem, telefone) ficam dentro do lead.
     return (
       <div
         key={lead.id}
-        className="p-4 sm:px-5 rounded-2xl border border-slate-200/90 bg-white hover:border-[#0B6273]/40 hover:bg-slate-50/40 transition-colors flex flex-wrap items-center justify-between gap-3"
+        className="p-4 sm:p-5 rounded-2xl border border-slate-200/90 bg-white hover:border-[#0B6273]/40 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
       >
-        <div className="space-y-1 min-w-0">
+        <div className="space-y-2 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-slate-900">
+            <span className="text-lg font-bold text-slate-900">
               {lead.clientName || 'Lead sem nome'}
             </span>
             <span
-              className={`text-xs font-medium px-2 py-0.5 rounded border ${
+              className={`text-sm font-semibold px-2.5 py-0.5 rounded-lg border ${
                 STAGE_BADGE_CLASSES[lead.stage]
               }`}
             >
-              {lead.stage}
+              {nomeEtapa(lead.stage)}
             </span>
             {lead.stage === 'Novo' && (
               <span
-                className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded border ${
+                className={`inline-flex items-center gap-1 text-sm font-semibold px-2.5 py-0.5 rounded-lg border ${
                   minutes <= 5
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     : 'bg-red-50 text-red-700 border-red-200'
                 }`}
               >
-                <Clock className="w-3 h-3" />
-                <span>{minutes} min (meta 5 min)</span>
-              </span>
-            )}
-            {objLabel && (
-              <span className="text-xs px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                Objeção: {objLabel}
+                <Clock className="w-4 h-4" />
+                <span>Chegou há {tempoFacil(minutes)}</span>
               </span>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
-            <span>{lead.city || 'Cidade não informada'}</span>
-            <span className="text-slate-300">·</span>
-            <span>{lead.effectiveHouseLabel || lead.houseLabel}</span>
-            {lead.origin && (
-              <>
-                <span className="text-slate-300">·</span>
-                <span>
-                  {lead.origin === 'Facebook' && lead.adCode
-                    ? `Facebook (${lead.adCode})`
-                    : lead.origin}
+          {objLabel && (
+            <div className="text-base text-amber-800">
+              Ela disse: <strong className="font-semibold">{objLabel}</strong>
+            </div>
+          )}
+
+          <div className="text-base text-slate-700">
+            {lead.city || 'Cidade não informada'}
+            {' · '}
+            <span className="font-semibold text-[#0B6273]">
+              1ª limpeza ${pricing.initialFinalPrice}
+            </span>
+            {pricing.isRecurring &&
+              pricing.recurringStatus === 'available' &&
+              pricing.recurringFinalPrice !== null && (
+                <span className="text-slate-700">
+                  {' '}
+                  · depois ${pricing.recurringFinalPrice} por visita
                 </span>
-              </>
-            )}
-            <span className="text-slate-300">·</span>
-            {(() => {
-              const pricing = resolveLeadPricingFromEngine(lead, config);
-              return (
-                <span className="font-mono font-semibold text-[#0B6273]">
-                  Inicial ${pricing.initialFinalPrice}
-                  {pricing.isRecurring && (
-                    <span className="text-slate-700 font-medium">
-                      {' '}
-                      · Recorrente:{' '}
-                      {pricing.recurringStatus === 'available' &&
-                      pricing.recurringFinalPrice !== null
-                        ? `$${pricing.recurringFinalPrice}/visita`
-                        : 'a confirmar'}
-                    </span>
-                  )}
-                </span>
-              );
-            })()}
-            {lead.followUpStep !== 'hibernar' ? (
-              <>
-                <span className="text-slate-300">·</span>
-                <span>
-                  Follow-up: {followUpDayLabel(lead.followUpStep)}
-                  {lead.nextFollowUpDate
-                    ? ` (${formatDateBr(lead.nextFollowUpDate)})`
-                    : ''}
-                </span>
-              </>
-            ) : (
-              lead.hibernateUntilDate && (
-                <>
-                  <span className="text-slate-300">·</span>
-                  <span>
-                    Hibernar até {formatDateBr(lead.hibernateUntilDate)}
-                  </span>
-                </>
-              )
-            )}
+              )}
           </div>
+
+          {lead.followUpStep !== 'hibernar' ? (
+            lead.nextFollowUpDate && (
+              <div className="text-sm text-slate-600">
+                Próxima mensagem: {followUpDayLabel(lead.followUpStep).toLowerCase()} (
+                {formatDateBr(lead.nextFollowUpDate)})
+              </div>
+            )
+          ) : (
+            lead.hibernateUntilDate && (
+              <div className="text-sm text-slate-600">
+                Pausado até {formatDateBr(lead.hibernateUntilDate)}
+              </div>
+            )
+          )}
           <ConversationStatusBadge
             status={conversationStatuses[lead.id]}
             onOpenConversation={onOpenConversation}
@@ -387,9 +368,9 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
         <button
           type="button"
           onClick={() => onSelectLeadId(lead.id)}
-          className="h-10 px-4 rounded-lg bg-[#0B6273] text-white text-xs sm:text-sm font-medium hover:bg-[#084E5C] transition-colors whitespace-nowrap shrink-0"
+          className="h-12 w-full sm:w-auto px-6 rounded-xl bg-[#0B6273] text-white text-base font-semibold hover:bg-[#084E5C] transition-colors whitespace-nowrap shrink-0"
         >
-          Abrir conversa
+          Abrir
         </button>
       </div>
     );
@@ -399,33 +380,29 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
     <div className="space-y-5 sm:space-y-6">
       {/* Cabeçalho e Sub-abas de Negociação */}
       <section className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base sm:text-lg font-semibold text-slate-900">
-              Follow-up, objeções e fechamento
-            </h2>
+            <h2 className="text-xl font-bold text-slate-900">Seus leads</h2>
             {seasonalPromoActive ? (
-              <p className="text-xs text-emerald-700 font-medium mt-0.5">
-                Promoção sazonal ativa: {config.negotiation.seasonalPromo.name} (
+              <p className="text-sm text-emerald-700 font-medium mt-0.5">
+                Promoção ativa: {config.negotiation.seasonalPromo.name} (
                 {config.negotiation.seasonalPromo.percent}%)
               </p>
             ) : (
-              <p className="text-xs text-slate-500 mt-0.5">
-                Acompanhe retornos do dia, gerencie conversas e avance leads.
+              <p className="text-base text-slate-600 mt-0.5">
+                Toque em <strong>Abrir</strong> para responder a cliente.
               </p>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowQuickForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#0B6273] text-white text-xs sm:text-sm font-medium hover:bg-[#084E5C] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Novo lead rápido</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowQuickForm((v) => !v)}
+            className="inline-flex items-center justify-center gap-2 h-12 w-full sm:w-auto px-5 rounded-xl bg-[#0B6273] text-white text-base font-semibold hover:bg-[#084E5C] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-5 h-5" />
+            <span>Adicionar lead</span>
+          </button>
         </div>
 
         {/* Formulário rápido para novo lead direto na Negociação */}
@@ -434,8 +411,8 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
             onSubmit={handleCreateQuickLead}
             className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3"
           >
-            <div className="text-xs font-semibold text-slate-800">
-              Cadastrar novo lead (entra na etapa &quot;Novo&quot; — Dia 0)
+            <div className="text-base font-semibold text-slate-800">
+              Novo lead: preencha nome, origem e tamanho da casa
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <input
@@ -607,88 +584,65 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
           </form>
         )}
 
-        {/* Sub-abas */}
-        <div className="grid grid-cols-2 sm:inline-flex sm:flex-wrap gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/70">
+        {/* Sub-abas: 4 botões grandes, nomes fáceis */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           <button
             type="button"
             onClick={() => setSubTab('hoje')}
-            className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-medium transition-all ${
+            className={`inline-flex items-center justify-center gap-2 min-h-12 px-3 rounded-xl text-base transition-all ${
               subTab === 'hoje'
-                ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-[#0B6273] text-white font-bold shadow-sm'
+                : 'bg-white text-slate-800 font-semibold border border-slate-200 hover:border-[#0B6273]'
             }`}
           >
-            <CalendarCheck
-              className={`w-4 h-4 shrink-0 ${
-                subTab === 'hoje' ? 'text-[#0B6273]' : 'text-slate-400'
-              }`}
-            />
+            <CalendarCheck className="w-5 h-5 shrink-0" />
             <span>
-              Hoje{' '}
-              <span className="font-mono tabular-nums text-xs text-slate-500">
-                ({dueTodayLeads.length})
-              </span>
+              Responder hoje{' '}
+              <span className="tabular-nums">({dueTodayLeads.length})</span>
             </span>
           </button>
-
           <button
             type="button"
             onClick={() => setSubTab('todos')}
-            className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-medium transition-all ${
+            className={`inline-flex items-center justify-center gap-2 min-h-12 px-3 rounded-xl text-base transition-all ${
               subTab === 'todos'
-                ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-[#0B6273] text-white font-bold shadow-sm'
+                : 'bg-white text-slate-800 font-semibold border border-slate-200 hover:border-[#0B6273]'
             }`}
           >
-            <Users
-              className={`w-4 h-4 shrink-0 ${
-                subTab === 'todos' ? 'text-[#0B6273]' : 'text-slate-400'
-              }`}
-            />
+            <Users className="w-5 h-5 shrink-0" />
             <span>
-              Todos os leads{' '}
-              <span className="font-mono tabular-nums text-xs text-slate-500">
-                ({leads.length})
-              </span>
+              Todos{' '}
+              <span className="tabular-nums">({leads.length})</span>
             </span>
           </button>
-
           <button
             type="button"
             onClick={() => setSubTab('painel')}
-            className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-medium transition-all ${
+            className={`inline-flex items-center justify-center gap-2 min-h-12 px-3 rounded-xl text-base transition-all ${
               subTab === 'painel'
-                ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-[#0B6273] text-white font-bold shadow-sm'
+                : 'bg-white text-slate-800 font-semibold border border-slate-200 hover:border-[#0B6273]'
             }`}
           >
-            <BarChart3
-              className={`w-4 h-4 shrink-0 ${
-                subTab === 'painel' ? 'text-[#0B6273]' : 'text-slate-400'
-              }`}
-            />
-            <span>Painel de Negociação</span>
+            <BarChart3 className="w-5 h-5 shrink-0" />
+            <span>
+              Resultados
+            </span>
           </button>
-
           <button
             type="button"
             onClick={() => setSubTab('ajudantes')}
-            className={`inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-medium transition-all ${
+            className={`inline-flex items-center justify-center gap-2 min-h-12 px-3 rounded-xl text-base transition-all ${
               subTab === 'ajudantes'
-                ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-[#0B6273] text-white font-bold shadow-sm'
+                : 'bg-white text-slate-800 font-semibold border border-slate-200 hover:border-[#0B6273]'
             }`}
           >
-            <UserPlus
-              className={`w-4 h-4 shrink-0 ${
-                subTab === 'ajudantes' ? 'text-[#0B6273]' : 'text-slate-400'
-              }`}
-            />
+            <UserPlus className="w-5 h-5 shrink-0" />
             <span>
               Ajudantes{' '}
-              <span className="font-mono tabular-nums text-xs text-slate-500">
-                ({helpers.length})
-              </span>
+              <span className="tabular-nums">({helpers.length})</span>
             </span>
           </button>
         </div>
@@ -696,14 +650,13 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
 
       {/* ABA HOJE */}
       {subTab === 'hoje' && (
-        <CartaoRecolhivel id="leads-hoje" titulo="Leads para hoje" abertoPorPadrao resumo={dueTodayLeads.length > 0 ? `${dueTodayLeads.length} para hoje` : "Nenhum vencendo hoje"} alerta={dueTodayLeads.length > 0}>
         <section className="space-y-4">
           {dueTodayLeads.length === 0 ? (
             leads.length === 0 ? (
               <div className="bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-8 text-center space-y-3">
-                <p className="text-sm text-slate-600">
-                  Nenhum lead salvo ainda. Calcule um orçamento ou use &quot;Novo
-                  lead rápido&quot; para iniciar uma conversa.
+                <p className="text-base text-slate-600">
+                  Nenhum lead ainda. Faça um orçamento na Calculadora ou toque em
+                  &quot;Adicionar lead&quot;.
                 </p>
                 <button
                   type="button"
@@ -716,16 +669,16 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
             ) : (
               <div className="space-y-3">
                 <div className="bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs sm:text-sm text-slate-600">
-                    Nenhum follow-up vencendo hoje. Escolha um lead recente abaixo
-                    para abrir o espaço de conversa:
+                  <p className="text-base text-slate-700">
+                    Ninguém para responder hoje. Abaixo estão os leads mais
+                    recentes.
                   </p>
                   <button
                     type="button"
                     onClick={() => setSubTab('todos')}
-                    className="h-9 px-3 rounded-lg border border-[#0B6273] text-[#0B6273] text-xs font-medium hover:bg-[#EAF4F6] whitespace-nowrap shrink-0"
+                    className="h-11 px-4 rounded-xl border border-[#0B6273] text-[#0B6273] text-base font-semibold hover:bg-[#EAF4F6] whitespace-nowrap shrink-0"
                   >
-                    Ver todos os leads ({leads.length})
+                    Ver todos ({leads.length})
                   </button>
                 </div>
                 <div className="space-y-3">
@@ -737,45 +690,44 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
             <div className="space-y-3">{dueTodayLeads.map(renderLeadCard)}</div>
           )}
         </section>
-        </CartaoRecolhivel>
       )}
 
       {/* ABA TODOS OS LEADS */}
       {subTab === 'todos' && (
-        <CartaoRecolhivel id="leads-todos" titulo="Todos os leads" abertoPorPadrao resumo={`${filteredAllLeads.length} leads`}>
         <section className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
             <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-5 h-5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar lead por nome, cidade ou telefone..."
-                className="w-full h-11 sm:h-10 pl-9 pr-3 rounded-lg border border-slate-300 text-base"
+                placeholder="Buscar nome, cidade ou telefone"
+                className="w-full h-12 pl-10 pr-3 rounded-xl border border-slate-300 text-base"
               />
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(['Todos', ...NEGOTIATION_STAGES] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStageFilter(st)}
-                  className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                    stageFilter === st
-                      ? 'bg-[#0B6273] text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
+            <label className="flex items-center gap-2 text-base font-semibold text-slate-800">
+              <span className="shrink-0">Mostrar:</span>
+              <select
+                value={stageFilter}
+                onChange={(e) =>
+                  setStageFilter(e.target.value as 'Todos' | NegotiationStage)
+                }
+                className="flex-1 h-12 px-3 rounded-xl border border-slate-300 bg-white text-base font-medium text-slate-900"
+              >
+                <option value="Todos">Todos ({leads.length})</option>
+                {NEGOTIATION_STAGES.map((st) => (
+                  <option key={st} value={st}>
+                    {NOME_ETAPA[st]} ({leads.filter((l) => l.stage === st).length})
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           {filteredAllLeads.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
-              Nenhum lead encontrado nesta etapa.
+            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-base text-slate-600">
+              Nenhum lead aqui.
             </div>
           ) : (
             <div className="space-y-3">
@@ -783,7 +735,6 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
             </div>
           )}
         </section>
-        </CartaoRecolhivel>
       )}
 
       {/* ABA PAINEL DE NEGOCIAÇÃO */}
