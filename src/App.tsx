@@ -25,6 +25,8 @@ import {
   Settings,
   Sparkles,
   Bot,
+  ChevronDown,
+  MapPin,
 } from 'lucide-react';
 import {
   INITIAL_LEAD_STATE,
@@ -2284,23 +2286,6 @@ export default function App() {
             />
             </CalcCard>
 
-            <CalcCard tone="roxo">
-            <SmartScheduleSuggestions
-              leadCity={input.city}
-              leadZip={input.zipCode}
-              leadStreetAddress={input.streetAddress}
-              cityFixedDays={config.cityFixedDays}
-              defaultDay1={input.dayOption1 || config.defaultDayOption1}
-              defaultDay2={input.dayOption2 || config.defaultDayOption2}
-              calendarIntegration={calendarIntegration}
-              homeStartAddress={config.homeStartAddress}
-              proposalDateKeys={calculatorProposalDates.map((d) => d.dateKey)}
-              ownerBlockedKeys={claudeOwnerDays.blocked}
-              ownerAllowedKeys={claudeOwnerDays.allowed}
-              footerHint='Os dias marcados "Na mensagem" já vão na proposta para a cliente. Nada é marcado na agenda sozinho: quando a cliente confirmar, salve o lead e clique em "Agendar limpeza" na aba Leads.'
-            />
-            </CalcCard>
-
             <CalcCard tone="azul">
             <ClaudeOrdersPanel
               calendarConnected={calendarIntegration.connected}
@@ -2588,6 +2573,42 @@ export default function App() {
             scopeLabel="a Agenda Google Calendar"
             onResetScope={() => setActiveTab('calculadora')}
           >
+            {/* Dias perto da cliente: saiu da Calcular (só visual). A
+                escolha dos dias da mensagem continua no App
+                (calculatorSmartSchedule), com cidade/ZIP da Calcular. */}
+            <details className="calc-easy mb-6 group rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-4 sm:px-5 select-none">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+                  <MapPin className="h-6 w-6" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-lg font-bold text-slate-900">Dias perto da cliente</span>
+                  <span className="block text-base text-slate-600">
+                    {input.city || input.zipCode
+                      ? `Cliente da Calcular: ${[input.city, input.zipCode].filter(Boolean).join(' · ')}`
+                      : 'Toque para ver os dias que vão na mensagem'}
+                  </span>
+                </span>
+                <ChevronDown className="h-6 w-6 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="border-t border-slate-100 px-2 pb-3 pt-2 sm:px-3">
+                <SmartScheduleSuggestions
+                leadCity={input.city}
+                leadZip={input.zipCode}
+                leadStreetAddress={input.streetAddress}
+                cityFixedDays={config.cityFixedDays}
+                defaultDay1={input.dayOption1 || config.defaultDayOption1}
+                defaultDay2={input.dayOption2 || config.defaultDayOption2}
+                calendarIntegration={calendarIntegration}
+                homeStartAddress={config.homeStartAddress}
+                proposalDateKeys={calculatorProposalDates.map((d) => d.dateKey)}
+                ownerBlockedKeys={claudeOwnerDays.blocked}
+                ownerAllowedKeys={claudeOwnerDays.allowed}
+                footerHint='Os dias marcados "Na mensagem" já vão na proposta para a cliente. Nada é marcado na agenda sozinho: quando a cliente confirmar, salve o lead e clique em "Agendar limpeza" na aba Leads.'
+              />
+              </div>
+            </details>
+
             <CalendarView
               connected={Boolean(calendarToken)}
               userEmail={calendarUserEmail}
