@@ -44,6 +44,7 @@ import { NegotiationWorkspace } from './NegotiationWorkspace';
 import { HelpersManager } from './HelpersManager';
 import { ConversationStatusBadge } from './ConversationStatusBadge';
 import { LeadConversationStatus } from '../utils/conversationStatus';
+import CartaoRecolhivel from './CartaoRecolhivel';
 
 export type NegotiationSubTab = 'hoje' | 'todos' | 'painel' | 'ajudantes';
 
@@ -695,6 +696,7 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
 
       {/* ABA HOJE */}
       {subTab === 'hoje' && (
+        <CartaoRecolhivel id="leads-hoje" titulo="Leads para hoje" abertoPorPadrao resumo={dueTodayLeads.length > 0 ? `${dueTodayLeads.length} para hoje` : "Nenhum vencendo hoje"} alerta={dueTodayLeads.length > 0}>
         <section className="space-y-4">
           {dueTodayLeads.length === 0 ? (
             leads.length === 0 ? (
@@ -735,10 +737,12 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
             <div className="space-y-3">{dueTodayLeads.map(renderLeadCard)}</div>
           )}
         </section>
+        </CartaoRecolhivel>
       )}
 
       {/* ABA TODOS OS LEADS */}
       {subTab === 'todos' && (
+        <CartaoRecolhivel id="leads-todos" titulo="Todos os leads" abertoPorPadrao resumo={`${filteredAllLeads.length} leads`}>
         <section className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
             <div className="relative">
@@ -779,6 +783,7 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
             </div>
           )}
         </section>
+        </CartaoRecolhivel>
       )}
 
       {/* ABA PAINEL DE NEGOCIAÇÃO */}
@@ -786,6 +791,7 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
         <div className="space-y-4 sm:space-y-6">
           {/* Concessões usadas + Preço médio fechado vs Ideal */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <CartaoRecolhivel id="leads-concessoes" titulo="Concessões usadas" resumo={`${analytics.totalConcessionsUsed} usadas`}>
             <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
               <h3 className="text-base font-semibold text-slate-900">
                 Concessões usadas
@@ -820,7 +826,9 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
                 </div>
               </div>
             </section>
+            </CartaoRecolhivel>
 
+            <CartaoRecolhivel id="leads-preco-medio" titulo="Preço médio fechado vs Ideal" resumo={`Média fechada $${analytics.avgClosedPrice}`}>
             <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
               <h3 className="text-base font-semibold text-slate-900">
                 Preço médio fechado vs Preço Ideal
@@ -854,9 +862,11 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
                 em relação ao preço Ideal da tabela.
               </p>
             </section>
+            </CartaoRecolhivel>
           </div>
 
           {/* Taxa de fechamento por objeção */}
+          <CartaoRecolhivel id="leads-taxa-objecao" titulo="Taxa de fechamento por objeção">
           <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900 border-b border-slate-100 pb-3">
               Taxa de fechamento por objeção
@@ -900,8 +910,10 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
               </table>
             </div>
           </section>
+          </CartaoRecolhivel>
 
           {/* Motivos de perda */}
+          <CartaoRecolhivel id="leads-motivos-perda" titulo="Motivos de perda" resumo={analytics.lossReasons.length === 0 ? "Nenhum perdido" : `${analytics.lossReasons.length} motivos`}>
           <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
             <h3 className="text-base font-semibold text-slate-900 border-b border-slate-100 pb-3">
               Motivos de perda
@@ -926,6 +938,7 @@ export const NegotiationView: React.FC<NegotiationViewProps> = ({
               </div>
             )}
           </section>
+          </CartaoRecolhivel>
         </div>
       )}
 

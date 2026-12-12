@@ -24,6 +24,7 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 import { ClientRemindersPanel } from './ClientRemindersPanel';
 import { LeadQuoteRecord, PotentialHelperRecord } from '../types/pricing';
 import { TeamSchedulePanel } from './TeamSchedulePanel';
+import CartaoRecolhivel from './CartaoRecolhivel';
 
 interface CalendarViewProps {
   connected: boolean;
@@ -162,6 +163,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   if (!connected) {
     return (
+      <CartaoRecolhivel id="agenda-conectar" titulo="Conectar Google Calendar" abertoPorPadrao>
       <section className="bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-6 sm:p-8 max-w-2xl mx-auto space-y-5">
         <div className="flex items-start gap-3">
           <div className="w-11 h-11 rounded-xl bg-[#EAF4F6] text-[#0B6273] flex items-center justify-center shrink-0">
@@ -230,12 +232,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </button>
         </div>
       </section>
+      </CartaoRecolhivel>
     );
   }
 
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Cabeçalho conectado */}
+      <CartaoRecolhivel id="agenda-topo" titulo="Agenda Google Calendar" resumo={`${events.length} ${events.length === 1 ? "compromisso próximo" : "compromissos próximos"}`}>
       <section className="bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-4 sm:p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -290,6 +294,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </button>
         </div>
       </section>
+      </CartaoRecolhivel>
 
       {error && (
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center justify-between gap-3">
@@ -309,6 +314,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       )}
 
+      <CartaoRecolhivel id="agenda-lembretes" titulo="Lembretes de hoje e amanhã">
       <ClientRemindersPanel
         events={events}
         history={history}
@@ -316,7 +322,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         isLoading={isLoading}
         onOpenSettings={onOpenSettings}
       />
+      </CartaoRecolhivel>
 
+      <CartaoRecolhivel id="agenda-escala" titulo="Escala da equipe">
       <TeamSchedulePanel
         events={events}
         history={history}
@@ -325,9 +333,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         hasCalendarError={Boolean(error)}
         onOpenHelpers={onOpenHelpers}
       />
+      </CartaoRecolhivel>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 items-start">
         {/* Lista de compromissos próximos */}
+        <CartaoRecolhivel id="agenda-proximos" titulo="Próximos compromissos" abertoPorPadrao className="lg:col-span-2" resumo={`${events.length} nos próximos 45 dias`}>
         <section className="lg:col-span-2 bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-4 sm:p-6 space-y-4">
           <div className="border-b border-slate-100 pb-3 flex items-center justify-between gap-2">
             <div>
@@ -416,8 +426,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </div>
           )}
         </section>
+        </CartaoRecolhivel>
 
         {/* Formulário de novo agendamento */}
+        <CartaoRecolhivel id="agenda-novo" titulo="Novo agendamento" abertoPorPadrao>
         <section className="bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-4 sm:p-6 space-y-4">
           <div className="border-b border-slate-100 pb-3">
             <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
@@ -528,6 +540,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </button>
           </form>
         </section>
+        </CartaoRecolhivel>
       </div>
 
       {/* Modal explícito de confirmação para criar ou excluir evento */}

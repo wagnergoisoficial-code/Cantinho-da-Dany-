@@ -10,6 +10,7 @@ import {
 } from '../utils/negotiationEngine';
 import { LeadConversationStatus, SMS_READ_RECEIPT_NOTE } from '../utils/conversationStatus';
 import { ConversationStatusBadge } from './ConversationStatusBadge';
+import { useCartaoAberto } from './CartaoRecolhivel';
 
 /**
  * Cartão "Mandar hoje": leads que não responderam e têm seguimento marcado
@@ -107,7 +108,8 @@ export const FollowUpsTodayCard: React.FC<FollowUpsTodayCardProps> = ({
   const [confirmStopId, setConfirmStopId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   // Fechado por padrão: o cartão fica escondido atrás do botão "Remark".
-  const [open, setOpen] = useState(false);
+  // O app lembra no aparelho se ficou aberto ou fechado.
+  const [open, toggleOpen] = useCartaoAberto('calc-remark', false);
 
   const hour = connecticutHour();
   const outsideHours = hour < 8 || hour >= 21;
@@ -133,7 +135,7 @@ export const FollowUpsTodayCard: React.FC<FollowUpsTodayCardProps> = ({
     <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleOpen}
         aria-expanded={open}
         className="w-full flex items-center justify-between gap-3 text-left rounded-lg -m-1 p-1 hover:bg-slate-50"
       >

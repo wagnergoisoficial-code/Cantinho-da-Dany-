@@ -79,6 +79,7 @@ import {
 import { resolveLeadPricingFromEngine } from '../utils/pricingEngine';
 import { LeadConversationStatus } from '../utils/conversationStatus';
 import { ConversationStatusBadge } from './ConversationStatusBadge';
+import CartaoRecolhivel from './CartaoRecolhivel';
 
 interface NegotiationWorkspaceProps {
   lead: LeadQuoteRecord;
@@ -920,6 +921,7 @@ export const NegotiationWorkspace: React.FC<NegotiationWorkspaceProps> = ({
       </section>
 
       {/* Disponibilidade real e agendamento no Google Calendar */}
+      <CartaoRecolhivel id="lead-agendar" titulo="Agenda e agendamento" abertoPorPadrao>
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:px-6 sm:py-4 space-y-3">
         {!calendarIntegration.connected ? (
           <div className="space-y-3">
@@ -1021,6 +1023,7 @@ export const NegotiationWorkspace: React.FC<NegotiationWorkspaceProps> = ({
           </div>
         )}
       </section>
+      </CartaoRecolhivel>
 
       {/* Mapa, rota e contexto da região (Google Maps + resumo do Claude) */}
       <LeadMapsPanel
@@ -1042,6 +1045,7 @@ export const NegotiationWorkspace: React.FC<NegotiationWorkspaceProps> = ({
       />
 
       {/* Calendário de Follow-up Automático */}
+      <CartaoRecolhivel id="lead-follow-up" titulo="2. Calendário de follow-up">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div>
@@ -1107,8 +1111,10 @@ export const NegotiationWorkspace: React.FC<NegotiationWorkspaceProps> = ({
           </div>
         )}
       </section>
+      </CartaoRecolhivel>
 
       {/* 9 Botões de Objeção */}
+      <CartaoRecolhivel id="lead-objecao" titulo="3. Objeção recebida" abertoPorPadrao>
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
         <div className="border-b border-slate-100 pb-3">
           <h3 className="text-base font-semibold text-slate-900">
@@ -1195,8 +1201,10 @@ export const NegotiationWorkspace: React.FC<NegotiationWorkspaceProps> = ({
           </div>
         )}
       </section>
+      </CartaoRecolhivel>
 
       {/* Regras de Concessão */}
+      <CartaoRecolhivel id="lead-concessao" titulo="4. Regras de concessão" abertoPorPadrao>
       <section
         ref={concessionsRef}
         className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4"
@@ -1493,8 +1501,10 @@ export const NegotiationWorkspace: React.FC<NegotiationWorkspaceProps> = ({
           </div>
         )}
       </section>
+      </CartaoRecolhivel>
 
       {/* Gerador de Mensagem (Claude) + Checagem antes de copiar */}
+      <CartaoRecolhivel id="lead-mensagem" titulo="5. Mensagem e envio" abertoPorPadrao>
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
@@ -1704,6 +1714,7 @@ export const NegotiationWorkspace: React.FC<NegotiationWorkspaceProps> = ({
           )}
         </div>
       </section>
+      </CartaoRecolhivel>
 
       {calendarModalDateKey && (
         <LeadCalendarModal
