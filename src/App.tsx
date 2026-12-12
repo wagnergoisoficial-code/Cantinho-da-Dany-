@@ -25,6 +25,8 @@ import {
   Settings,
   Sparkles,
   Bot,
+  ChevronDown,
+  MapPin,
 } from 'lucide-react';
 import {
   INITIAL_LEAD_STATE,
@@ -40,7 +42,7 @@ import { useAutopilotContextSync } from './utils/autopilotContext';
 import { useAutopilotNewLeadsSync, useQuoteConfigSync } from './utils/autopilotNewLeads';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import CalcCard from './components/CalcCard';
-import { abrirCartoes } from './components/CartaoRecolhivel';
+import CartaoRecolhivel, { abrirCartoes } from './components/CartaoRecolhivel';
 import {
   PlatformStats,
   platformStatIcons,
@@ -2304,23 +2306,6 @@ export default function App() {
             />
             </CalcCard>
 
-            <CalcCard tone="roxo">
-            <SmartScheduleSuggestions
-              leadCity={input.city}
-              leadZip={input.zipCode}
-              leadStreetAddress={input.streetAddress}
-              cityFixedDays={config.cityFixedDays}
-              defaultDay1={input.dayOption1 || config.defaultDayOption1}
-              defaultDay2={input.dayOption2 || config.defaultDayOption2}
-              calendarIntegration={calendarIntegration}
-              homeStartAddress={config.homeStartAddress}
-              proposalDateKeys={calculatorProposalDates.map((d) => d.dateKey)}
-              ownerBlockedKeys={claudeOwnerDays.blocked}
-              ownerAllowedKeys={claudeOwnerDays.allowed}
-              footerHint='Os dias marcados "Na mensagem" já vão na proposta para a cliente. Nada é marcado na agenda sozinho: quando a cliente confirmar, salve o lead e clique em "Agendar limpeza" na aba Leads.'
-            />
-            </CalcCard>
-
             <CalcCard
               tone="azul"
               recolher={{
@@ -2664,6 +2649,36 @@ export default function App() {
             scopeLabel="a Agenda Google Calendar"
             onResetScope={() => setActiveTab('calculadora')}
           >
+            {/* Dias perto da cliente: saiu da Calcular (só visual). A
+                escolha dos dias da mensagem continua no App
+                (calculatorSmartSchedule), com cidade/ZIP da Calcular. */}
+            <CartaoRecolhivel
+              id="agenda-perto-cliente"
+              titulo="Dias perto da cliente"
+              icone={MapPin}
+              className="calc-easy mb-6"
+              resumo={
+                input.city || input.zipCode
+                  ? `Cliente da Calcular: ${[input.city, input.zipCode].filter(Boolean).join(' · ')}`
+                  : 'Toque para ver os dias que vão na mensagem'
+              }
+            >
+                <SmartScheduleSuggestions
+                leadCity={input.city}
+                leadZip={input.zipCode}
+                leadStreetAddress={input.streetAddress}
+                cityFixedDays={config.cityFixedDays}
+                defaultDay1={input.dayOption1 || config.defaultDayOption1}
+                defaultDay2={input.dayOption2 || config.defaultDayOption2}
+                calendarIntegration={calendarIntegration}
+                homeStartAddress={config.homeStartAddress}
+                proposalDateKeys={calculatorProposalDates.map((d) => d.dateKey)}
+                ownerBlockedKeys={claudeOwnerDays.blocked}
+                ownerAllowedKeys={claudeOwnerDays.allowed}
+                footerHint='Os dias marcados "Na mensagem" já vão na proposta para a cliente. Nada é marcado na agenda sozinho: quando a cliente confirmar, salve o lead e clique em "Agendar limpeza" na aba Leads.'
+              />
+            </CartaoRecolhivel>
+
             <CalendarView
               connected={Boolean(calendarToken)}
               userEmail={calendarUserEmail}
