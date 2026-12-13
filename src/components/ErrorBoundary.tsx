@@ -64,21 +64,20 @@ export class ErrorBoundary extends React.Component<
             </div>
             <div className="space-y-1">
               <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                Ops! Algo deu errado ao exibir{' '}
-                {this.props.scopeLabel || 'o aplicativo'}.
+                Esta tela não abriu: {this.props.scopeLabel || 'o aplicativo'}.
               </h2>
               <p className="text-sm text-slate-600">
-                Isso pode acontecer se houver dados antigos ou incompatíveis
-                salvos no navegador. Você pode recarregar ou restaurar os dados
-                padrão abaixo.
+                Toque em "Tentar novamente". Se não abrir, tire uma foto desta
+                tela e mande para o suporte.
               </p>
             </div>
           </div>
 
           {this.state.errorMessage && (
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-600 break-words">
-              Detalhe técnico: {this.state.errorMessage}
-            </div>
+            <details className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+              <summary className="cursor-pointer font-semibold">Detalhe para o técnico</summary>
+              <div className="mt-2 font-mono break-words">{this.state.errorMessage}</div>
+            </details>
           )}
 
           <div className="flex flex-col sm:flex-row gap-2.5 pt-1">

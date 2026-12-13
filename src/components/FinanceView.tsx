@@ -702,7 +702,7 @@ export function FinanceView({
       </CartaoRecolhivel>
 
       {onUpsertHelperPayment && (
-        <CartaoRecolhivel id="caixa-pagar-helper" titulo="Pagamento de Helpers">
+        <CartaoRecolhivel id="caixa-pagar-helper" titulo="Pagar ajudantes (helpers)">
         <HelperPaymentsSection
           payments={helperPayments}
           onUpsert={onUpsertHelperPayment}

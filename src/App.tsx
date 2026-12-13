@@ -9,11 +9,11 @@ import {
 import {
   AlertTriangle,
   BarChart3,
+  Menu,
   Wallet,
   Bell,
   Moon,
   Sun,
-  ChevronRight,
   Calculator,
   Calendar,
   Download,
@@ -194,6 +194,15 @@ type ActiveTab =
   | 'atendimento'
   | 'configuracoes';
 
+// Telas que aparecem direto na barra de baixo do celular (as outras ficam em "Mais").
+const MENU_CELULAR_PRINCIPAL: ActiveTab[] = [
+  'calculadora',
+  'negociacao',
+  'conversas',
+  'agenda',
+  'financeiro',
+];
+
 export default function App() {
   const [authStatus, setAuthStatus] = useState<{
     checking: boolean;
@@ -206,6 +215,7 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('calculadora');
+  const [menuMaisAberto, setMenuMaisAberto] = useState(false);
   const { tema, alternarTema } = useTema();
   const finance = useFinanceJobs(authStatus.authenticated);
   const helperPay = useHelperPayments(authStatus.authenticated);
@@ -362,7 +372,7 @@ export default function App() {
         if (!active) return;
         setSyncRetrying(false);
         setSyncError(
-          'Falha na sincronização com a nuvem. Seus leads, conversas e configurações locais foram preservados.'
+          'Não deu para salvar na nuvem agora. Nada foi perdido: está guardado neste aparelho.'
         );
         // Não inicia sincronização remota enquanto a migração não for concluída com sucesso
         return;
@@ -445,7 +455,7 @@ export default function App() {
           console.error('Erro na sincronização em tempo real do Firestore:', err);
           if (!active) return;
           setSyncError(
-            'Falha temporária na sincronização com a nuvem. Seus dados locais continuam salvos.'
+            'Não deu para salvar na nuvem agora. Nada foi perdido: está guardado neste aparelho.'
           );
         },
       });
@@ -1833,38 +1843,39 @@ export default function App() {
     );
   }
 
+  // Títulos e frases curtas de cada tela (português simples, sem jargão).
   const pageHeaderMeta: Record<ActiveTab, { title: string; subtitle: string }> = {
     calculadora: {
-      title: 'Calculadora de Orçamento',
-      subtitle: 'Monte a proposta com tabela oficial e copie pronta em inglês.',
+      title: 'Calcular preço',
+      subtitle: 'Faça o preço e copie a mensagem pronta para a cliente.',
     },
     negociacao: {
       title: 'Leads',
-      subtitle: 'Quem precisa de resposta hoje e todos os seus leads.',
+      subtitle: 'Quem pediu preço e quem precisa de resposta hoje.',
     },
     agenda: {
-      title: 'Google Agenda',
-      subtitle: 'Horários sincronizados e agendamento direto de limpezas.',
+      title: 'Agenda',
+      subtitle: 'Limpezas marcadas e dias livres.',
     },
     conversas: {
       title: 'Conversas',
-      subtitle: 'SMS e Messenger das clientes, resposta sugerida pelo Claude e envio só com o seu clique.',
+      subtitle: 'Mensagens das clientes. Nada sai sem o seu clique.',
     },
     financeiro: {
-      title: 'Financeiro',
-      subtitle: 'Casas do dia, baixa de casa limpa e quanto entrou no dia, na semana e no mês.',
+      title: 'Caixa',
+      subtitle: 'Quanto entrou, quanto falta receber e quanto pagar.',
     },
     painel: {
-      title: 'Painel e Histórico',
-      subtitle: 'Desempenho comercial, conversões e lista completa de leads.',
+      title: 'Relatórios',
+      subtitle: 'Quantos orçamentos, quantos fecharam e de onde vieram.',
     },
     atendimento: {
-      title: 'Atendimento automático',
-      subtitle: 'Modo automático, horário, e-mail, Messenger, ligação da IA e respostas esperando você.',
+      title: 'Automático',
+      subtitle: 'O que o app responde sozinho e em que horário.',
     },
     configuracoes: {
-      title: 'Configurações',
-      subtitle: 'Tabela de preços, extras, cidades atendidas e backup.',
+      title: 'Ajustes',
+      subtitle: 'Preços, cidades, dados da empresa e cópia de segurança.',
     },
   };
 
@@ -1879,7 +1890,7 @@ export default function App() {
   }> = [
     {
       id: 'calculadora',
-      label: 'Calculadora',
+      label: 'Calcular',
       mobileLabel: 'Calcular',
       icon: Calculator,
       onSelect: () => runWithSettingsGuard(() => setActiveTab('calculadora')),
@@ -1914,22 +1925,22 @@ export default function App() {
     },
     {
       id: 'financeiro',
-      label: 'Financeiro',
+      label: 'Caixa',
       mobileLabel: 'Caixa',
       icon: Wallet,
       onSelect: () => runWithSettingsGuard(() => setActiveTab('financeiro')),
     },
     {
       id: 'painel',
-      label: 'Painel e Histórico',
-      mobileLabel: 'Painel',
+      label: 'Relatórios',
+      mobileLabel: 'Relatórios',
       icon: BarChart3,
       onSelect: () => runWithSettingsGuard(() => setActiveTab('painel')),
     },
     {
       id: 'atendimento',
       label: 'Automático',
-      mobileLabel: 'Auto',
+      mobileLabel: 'Automático',
       icon: Bot,
       badgeCount: autopilotSummary?.openCount,
       statusLabel: autopilotSummary?.paused ? 'Pausado' : undefined,
@@ -1937,7 +1948,7 @@ export default function App() {
     },
     {
       id: 'configuracoes',
-      label: 'Configurações',
+      label: 'Ajustes',
       mobileLabel: 'Ajustes',
       icon: Settings,
       onSelect: () => runWithSettingsGuard(() => setActiveTab('configuracoes')),
@@ -1948,9 +1959,8 @@ export default function App() {
 
   // Grupos do menu lateral (só organização visual).
   const navGroups: Array<{ label: string; ids: ActiveTab[] }> = [
-    { label: 'Vendas', ids: ['calculadora', 'negociacao', 'conversas'] },
-    { label: 'Operação', ids: ['agenda', 'financeiro', 'painel'] },
-    { label: 'Sistema', ids: ['atendimento', 'configuracoes'] },
+    { label: 'Todo dia', ids: ['calculadora', 'negociacao', 'conversas', 'agenda', 'financeiro'] },
+    { label: 'De vez em quando', ids: ['painel', 'atendimento', 'configuracoes'] },
   ];
   const unreadTotal = smsInbox.totalUnread + messengerInbox.totalUnread;
   const todayRaw = new Date().toLocaleDateString('pt-BR', {
@@ -2022,7 +2032,7 @@ export default function App() {
                   Dany Clean Pro
                 </span>
                 <span className="block text-[11px] text-[#7FCFDC] font-medium tracking-wide">
-                  Painel de gestão
+                  Limpeza de casas
                 </span>
               </span>
             </button>
@@ -2034,7 +2044,7 @@ export default function App() {
           >
             {navGroups.map((group) => (
               <div key={group.label}>
-                <div className="px-3.5 mb-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                <div className="px-3.5 mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
                   {group.label}
                 </div>
                 <div className="space-y-1">
@@ -2049,7 +2059,7 @@ export default function App() {
                         type="button"
                         onClick={item.onSelect}
                         aria-current={isActive ? 'page' : undefined}
-                        className={`relative w-full flex items-center justify-between gap-2.5 px-3.5 h-11 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                        className={`relative w-full flex items-center justify-between gap-2.5 px-3.5 h-12 rounded-xl text-base font-medium transition-colors whitespace-nowrap ${
                           isActive
                             ? 'bg-white/[0.09] text-white'
                             : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
@@ -2060,7 +2070,7 @@ export default function App() {
                         )}
                         <span className="flex items-center gap-3 min-w-0">
                           <Icon
-                            className={`w-[18px] h-[18px] shrink-0 ${
+                            className={`w-5 h-5 shrink-0 ${
                               isActive ? 'text-[#5CC2D4]' : 'text-slate-400'
                             }`}
                           />
@@ -2132,20 +2142,8 @@ export default function App() {
                   <Sparkles className="w-[18px] h-[18px]" />
                 </button>
                 <div className="min-w-0">
-                  <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                    <span>Dany Clean Pro</span>
-                    <ChevronRight className="w-3 h-3" />
-                    <span className="text-slate-500">
-                      {navItems.find((n) => n.id === activeTab)?.label}
-                    </span>
-                  </div>
-                  <h1 className="text-[15px] sm:text-lg font-bold tracking-tight text-slate-900 truncate leading-tight">
-                    <span className="sm:hidden">
-                      {navItems.find((n) => n.id === activeTab)?.label}
-                    </span>
-                    <span className="hidden sm:inline">
-                      {pageHeaderMeta[activeTab].title}
-                    </span>
+                  <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 truncate leading-tight">
+                    {pageHeaderMeta[activeTab].title}
                   </h1>
                 </div>
               </div>
@@ -2160,7 +2158,7 @@ export default function App() {
                   onClick={alternarTema}
                   title={tema === 'escuro' ? 'Mudar para tela clara' : 'Mudar para tela escura'}
                   aria-label={tema === 'escuro' ? 'Mudar para tela clara' : 'Mudar para tela escura'}
-                  className="inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0"
+                  className="hidden lg:inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shrink-0"
                 >
                   {tema === 'escuro' ? (
                     <Sun className="w-[18px] h-[18px]" />
@@ -2198,7 +2196,7 @@ export default function App() {
                   onClick={() => void signOutPrimarySession()}
                   title="Sair da conta"
                   aria-label="Sair da conta"
-                  className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full bg-gradient-to-br from-[#5CC2D4] to-[#0B6273] text-white font-display font-bold text-sm shrink-0"
+                  className="hidden items-center justify-center w-9 h-9 rounded-full bg-gradient-to-br from-[#5CC2D4] to-[#0B6273] text-white font-display font-bold text-sm shrink-0"
                 >
                   {userInitial}
                 </button>
@@ -2208,7 +2206,7 @@ export default function App() {
 
           {/* Faixa de título da página */}
           <div className="max-w-[1380px] w-full mx-auto px-3.5 sm:px-6 lg:px-8 pt-5 lg:pt-7">
-            <p className="text-[13px] sm:text-sm text-slate-500">
+            <p className="text-base text-slate-600">
               {pageHeaderMeta[activeTab].subtitle}
             </p>
           </div>
@@ -2234,8 +2232,8 @@ export default function App() {
               />
               <span>
                 {syncRetrying
-                  ? 'Sincronizando...'
-                  : 'Tentar sincronizar novamente'}
+                  ? 'Tentando...'
+                  : 'Tentar de novo'}
               </span>
             </button>
           </div>
@@ -2827,35 +2825,55 @@ export default function App() {
           aria-label="Navegação móvel"
           className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]"
         >
-          <div className="grid grid-cols-8 h-[68px] max-w-2xl mx-auto px-0.5">
-            {navItems.map((item) => {
+          <div className="grid grid-cols-6 h-[72px] max-w-2xl mx-auto px-0.5">
+            {[
+              ...navItems.filter((n) => MENU_CELULAR_PRINCIPAL.includes(n.id)),
+              {
+                id: 'mais' as const,
+                label: 'Mais',
+                mobileLabel: 'Mais',
+                icon: Menu,
+                badgeCount: navItems
+                  .filter((n) => !MENU_CELULAR_PRINCIPAL.includes(n.id))
+                  .reduce((t, n) => t + (n.badgeCount || 0), 0),
+                onSelect: () => setMenuMaisAberto((v) => !v),
+              },
+            ].map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive =
+                item.id === 'mais'
+                  ? menuMaisAberto ||
+                    !MENU_CELULAR_PRINCIPAL.includes(activeTab)
+                  : activeTab === item.id && !menuMaisAberto;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={item.onSelect}
+                  onClick={() => {
+                    if (item.id !== 'mais') setMenuMaisAberto(false);
+                    item.onSelect();
+                  }}
                   aria-current={isActive ? 'page' : undefined}
+                  aria-expanded={item.id === 'mais' ? menuMaisAberto : undefined}
                   className={`relative flex flex-col items-center justify-center gap-1 transition-colors ${
                     isActive
-                      ? 'text-[#0B6273] font-semibold'
-                      : 'text-slate-500 hover:text-slate-800'
+                      ? 'text-[#0B6273] font-bold'
+                      : 'text-slate-600 font-medium hover:text-slate-900'
                   }`}
                 >
                   <span
-                    className={`relative inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors ${
+                    className={`relative inline-flex items-center justify-center w-12 h-8 rounded-full transition-colors ${
                       isActive ? 'bg-[#DDF0F3]' : ''
                     }`}
                   >
-                    <Icon className="w-5 h-5" />
+                    <Icon className="w-6 h-6" />
                     {item.badgeCount !== undefined && item.badgeCount > 0 && (
-                      <span className="absolute -top-1 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 ring-2 ring-white text-white text-[10px] font-mono font-bold tabular-nums flex items-center justify-center leading-none">
+                      <span className="absolute -top-1 right-0 min-w-[18px] h-[18px] px-1 rounded-full bg-orange-500 ring-2 ring-white text-white text-[11px] font-mono font-bold tabular-nums flex items-center justify-center leading-none">
                         {item.badgeCount > 99 ? '99+' : item.badgeCount}
                       </span>
                     )}
                   </span>
-                  <span className="text-[11px] leading-none truncate max-w-full px-0.5">
+                  <span className="text-[12.5px] tracking-tight leading-none truncate max-w-full">
                     {item.mobileLabel}
                   </span>
                 </button>
@@ -2863,6 +2881,73 @@ export default function App() {
             })}
           </div>
         </nav>
+
+        {/* Menu "Mais" do celular: telas de vez em quando, tela clara/escura e sair */}
+        {menuMaisAberto && (
+          <div className="lg:hidden fixed inset-0 z-20" onClick={() => setMenuMaisAberto(false)}>
+            <div className="absolute inset-0 bg-slate-900/40" />
+            <div
+              className="menu-mais absolute inset-x-0 bottom-[calc(72px+env(safe-area-inset-bottom))] bg-white rounded-t-3xl p-4 pb-5 shadow-[0_-8px_24px_rgba(15,23,42,0.18)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="text-sm font-semibold text-slate-500 px-2 mb-2">De vez em quando</div>
+              <div className="space-y-1">
+                {navItems
+                  .filter((n) => !MENU_CELULAR_PRINCIPAL.includes(n.id))
+                  .map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setMenuMaisAberto(false);
+                          item.onSelect();
+                        }}
+                        className={`w-full flex items-center justify-between gap-3 h-14 px-3 rounded-2xl text-left text-lg ${
+                          isActive ? 'bg-[#DDF0F3] text-[#0B6273] font-bold' : 'text-slate-800 font-semibold hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Icon className="w-6 h-6" />
+                          {item.label}
+                        </span>
+                        {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                          <span className="min-w-[24px] h-6 px-1.5 rounded-full bg-orange-500 text-white text-xs font-mono font-bold flex items-center justify-center">
+                            {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                          </span>
+                        )}
+                        {item.statusLabel && (
+                          <span className="text-sm font-semibold text-amber-700">{item.statusLabel}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                <div className="h-px bg-slate-200 my-2" />
+                <button
+                  type="button"
+                  onClick={alternarTema}
+                  className="w-full flex items-center gap-3 h-14 px-3 rounded-2xl text-left text-lg font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  {tema === 'escuro' ? <Sun className="w-6 h-6" /> : <Moon className="w-6 h-6" />}
+                  {tema === 'escuro' ? 'Tela clara' : 'Tela escura'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuMaisAberto(false);
+                    void signOutPrimarySession();
+                  }}
+                  className="w-full flex items-center gap-3 h-14 px-3 rounded-2xl text-left text-lg font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  <LogOut className="w-6 h-6" />
+                  Sair da conta
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Modal de confirmação ao sair de Ajustes com alterações não salvas */}
         {pendingNavAction && (

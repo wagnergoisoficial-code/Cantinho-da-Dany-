@@ -161,12 +161,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* Backup e Restauração */}
-      <CartaoRecolhivel id="ajustes-backup" titulo="Backup e restauração">
+      <CartaoRecolhivel id="ajustes-backup" titulo="Cópia de segurança (backup)" resumo="Guardar e recuperar todos os dados">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
-              Backup e restauração
+              Cópia de segurança (backup)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Salve uma cópia de segurança com seus preços, histórico, leads e
@@ -235,7 +235,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </CartaoRecolhivel>
 
       {/* WhatsApp da equipe (números ficam só neste navegador, nunca no código) */}
-      <CartaoRecolhivel id="ajustes-whatsapp" titulo="WhatsApp da equipe">
+      <CartaoRecolhivel id="ajustes-whatsapp" titulo="WhatsApp da equipe" resumo="Números do botão “Enviar para a equipe”">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
         <div className="border-b border-slate-100 pb-3">
           <h2 className="text-lg font-semibold text-slate-900">
@@ -310,11 +310,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </CartaoRecolhivel>
 
       {/* Link do Google Reviews (fica só neste navegador, nunca no código) */}
-      <CartaoRecolhivel id="ajustes-google-reviews" titulo="Link do Google Reviews">
+      <CartaoRecolhivel id="ajustes-google-reviews" titulo="Link de avaliação no Google" resumo="Para pedir avaliação à cliente">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
         <div className="border-b border-slate-100 pb-3">
           <h2 className="text-lg font-semibold text-slate-900">
-            Link do Google Reviews
+            Link de avaliação no Google
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Usado no lembrete &ldquo;Pedir avaliação&rdquo; da Agenda. No
@@ -348,7 +348,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </CartaoRecolhivel>
 
       {/* Endereço de partida (fica só neste aparelho, nunca no código) */}
-      <CartaoRecolhivel id="ajustes-endereco" titulo="Endereço de partida (casa)">
+      <CartaoRecolhivel id="ajustes-endereco" titulo="Endereço de partida (casa)" resumo="De onde a equipe sai (para ver a distância)">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
         <div className="border-b border-slate-100 pb-3">
           <h2 className="text-lg font-semibold text-slate-900">
@@ -380,12 +380,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </CartaoRecolhivel>
 
       {/* Fatos da empresa (fonte única da IA) */}
-      <CartaoRecolhivel id="ajustes-fatos" titulo="Fatos da empresa">
+      <CartaoRecolhivel id="ajustes-fatos" titulo="Dados da empresa" resumo="O que o Claude pode dizer às clientes">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
-              Fatos da empresa
+              Dados da empresa
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               A IA só pode afirmar o que está aqui (sem inventar serviços,
@@ -422,7 +422,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
       </CartaoRecolhivel>
 
-      <CartaoRecolhivel id="ajustes-tabela" titulo="Tabela de preços">
+      <CartaoRecolhivel id="ajustes-tabela" titulo="Tabela de preços" resumo="Preço por quartos e banheiros">
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div>
@@ -520,10 +520,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Move-in/out + Extras + Visita avulsa */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <CartaoRecolhivel id="ajustes-extras" titulo="Extras e Move-in/Move-out">
+        <CartaoRecolhivel id="ajustes-extras" titulo="Extras e mudança (Move-in/Move-out)" resumo="Valores dos extras e da limpeza de mudança">
         <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
           <h3 className="text-base font-semibold text-slate-900 border-b border-slate-100 pb-3">
-            Extras e Move-in/Move-out (US$)
+            Extras e mudança (Move-in/Move-out), em US$
           </h3>
 
           <div className="space-y-3">
@@ -760,7 +760,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
         </CartaoRecolhivel>
 
-        <CartaoRecolhivel id="ajustes-visita-avulsa" titulo="Visita avulsa">
+        <CartaoRecolhivel id="ajustes-visita-avulsa" titulo="Visita avulsa" resumo="Limpeza de uma vez só">
         <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
           <h3 className="text-base font-semibold text-slate-900 border-b border-slate-100 pb-3">
             Visita avulsa (US$ fixo, sem outra limpeza)
@@ -869,11 +869,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Configurações do Módulo Negociação */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <CartaoRecolhivel id="ajustes-negociacao" titulo="Regras de Negociação e Pacote 2 Horas">
+        <CartaoRecolhivel id="ajustes-negociacao" titulo="Preço mínimo e Pacote 2 horas" resumo="Até onde o preço pode baixar">
         <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
           <div className="border-b border-slate-100 pb-3">
             <h3 className="text-base font-semibold text-slate-900">
-              Regras de Negociação e Pacote 2 Horas
+              Preço mínimo e Pacote 2 horas
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               Define referências de Competitivo, piso Mínimo, Pacote 2h e data
@@ -1367,11 +1367,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
         </CartaoRecolhivel>
 
-        <CartaoRecolhivel id="ajustes-promocoes" titulo="Promoções">
+        <CartaoRecolhivel id="ajustes-promocoes" titulo="Promoções" resumo="Ofertas que entram na mensagem">
         <PromotionsSettings />
         </CartaoRecolhivel>
 
-        <CartaoRecolhivel id="ajustes-promo-sazonal" titulo="Promoção sazonal">
+        <CartaoRecolhivel id="ajustes-promo-sazonal" titulo="Promoção sazonal" resumo="Promoção de época (ex.: Thanksgiving)">
         <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
             <div>

@@ -162,7 +162,7 @@ export function HelperPaymentsSection({
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-slate-100">
         <div>
           <h3 className="text-base font-bold text-slate-900 inline-flex items-center gap-2">
-            <UserRound className="w-5 h-5 text-violet-600" /> Pagamento de Helpers
+            <UserRound className="w-5 h-5 text-violet-600" /> Pagar ajudantes (helpers)
           </h3>
           <p className="text-xs text-slate-500">
             Semana: <b className="text-slate-800 tabular-nums">{formatDollars(week.total)}</b>
