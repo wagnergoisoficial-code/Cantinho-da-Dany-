@@ -26,7 +26,7 @@ export interface AutopilotSettings {
   messengerEnabled: boolean;
   /** Horário de envio (CT): de 9h a 20h é o máximo da lei; pode ser mais curto. */
   windowStartHour: number;
-  /** Hora em que a 1ª resposta ao formulário pode sair (7 a 12; padrão 9). */
+  /** Hora em que a 1ª resposta ao formulário pode sair (7 a 12; 0 = na hora, qualquer horário; padrão 9). */
   firstStartHour: number;
   windowEndHour: number;
   sendOnSunday: boolean;
@@ -38,6 +38,12 @@ export interface AutopilotSettings {
   autoFirstEmail: boolean;
   /** Lead novo com telefone: a 1ª mensagem vai por SMS sozinha (9h-20h; fora disso, às 9h). */
   autoFirstSms: boolean;
+  /** Cliente escreveu e a resposta não sai sozinha agora: manda na hora um aviso curto (qualquer horário). */
+  autoAck: boolean;
+  /** Preço/agendar/"não agora": a resposta pronta do Copiloto também sai sozinha (modo automático), a qualquer hora. */
+  autoAssist: boolean;
+  /** Texto do aviso ({name} = primeiro nome). Vazio = texto padrão (muda dentro/fora do horário). */
+  ackText: string;
   dailyCap: number;
   perContactCap: number;
   updatedAt: string | null;
@@ -60,6 +66,9 @@ export const DEFAULT_SETTINGS: AutopilotSettings = {
   autoEmailOnSmsFail: true,
   autoFirstEmail: true,
   autoFirstSms: false,
+  autoAck: true,
+  autoAssist: true,
+  ackText: '',
   dailyCap: 150,
   perContactCap: 2,
   updatedAt: null,
@@ -93,6 +102,10 @@ export interface AutopilotItem {
   scheduledBy?: string;
   callId?: string;
   callAt?: string;
+  /** Aviso curto que saiu na hora quando ela escreveu (ISO), o texto e erro se não saiu. */
+  ackSentAt?: string;
+  ackText?: string;
+  ackError?: string;
   /** Envio automático só depois desta hora (modo automático com espera). */
   sendAfter: string | null;
   /** Por que não saiu sozinho (fora do horário, limite...). */
@@ -128,6 +141,8 @@ export interface AutopilotState {
   firstDone: Record<string, string>;
   /** E-mail automático porque o SMS não chegou (telefone -> ISO, ou "falhou:ISO"). */
   emailedOnFail: Record<string, string>;
+  /** Último aviso na hora por número (ISO): no máximo 1 a cada 2 h. */
+  lastAck: Record<string, string>;
   /** E-mail de cada lead pelo telefone (+1...), guardado a cada sincronização (sobrevive à limpeza dos itens). */
   leadEmails: Record<string, string>;
   /** E-mail automático só vale para SMS que falhou depois disso (ISO). Antes: já tratado na mão. */
@@ -204,6 +219,7 @@ export function emptyState(day: string): AutopilotState {
     firstDone: {},
     emailedOnFail: {},
     leadEmails: {},
+    lastAck: {},
     emailOnFailSince: null,
     autoFirstSince: null,
     items: {},
@@ -239,7 +255,7 @@ export function sanitizeSettings(raw: unknown, base: AutopilotSettings = DEFAULT
     emailFooterAddress:
       typeof r.emailFooterAddress === 'string' ? r.emailFooterAddress.replace(/[\r\n]+/g, ' ').trim().slice(0, 160) : base.emailFooterAddress,
     windowStartHour: num(r.windowStartHour, base.windowStartHour, 9, 19),
-    firstStartHour: num(r.firstStartHour, base.firstStartHour ?? 9, 7, 12),
+    firstStartHour: Number(r.firstStartHour) === 0 && r.firstStartHour !== null && r.firstStartHour !== '' ? 0 : num(r.firstStartHour, base.firstStartHour ?? 9, 7, 12),
     windowEndHour: num(r.windowEndHour, base.windowEndHour, 10, 20),
     sendOnSunday: typeof r.sendOnSunday === 'boolean' ? r.sendOnSunday : base.sendOnSunday,
     messengerEnabled: typeof r.messengerEnabled === 'boolean' ? r.messengerEnabled : base.messengerEnabled,
@@ -247,6 +263,9 @@ export function sanitizeSettings(raw: unknown, base: AutopilotSettings = DEFAULT
     autoEmailOnSmsFail: typeof r.autoEmailOnSmsFail === 'boolean' ? r.autoEmailOnSmsFail : base.autoEmailOnSmsFail,
     autoFirstEmail: typeof r.autoFirstEmail === 'boolean' ? r.autoFirstEmail : base.autoFirstEmail,
     autoFirstSms: typeof r.autoFirstSms === 'boolean' ? r.autoFirstSms : base.autoFirstSms,
+    autoAck: typeof r.autoAck === 'boolean' ? r.autoAck : base.autoAck,
+    autoAssist: typeof r.autoAssist === 'boolean' ? r.autoAssist : base.autoAssist,
+    ackText: typeof r.ackText === 'string' ? r.ackText.replace(/[\r\n]+/g, ' ').trim().slice(0, 300) : base.ackText,
     dailyCap: num(r.dailyCap, base.dailyCap, 1, 300),
     perContactCap: num(r.perContactCap, base.perContactCap, 1, 3),
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : base.updatedAt,
@@ -265,6 +284,7 @@ export function normalizeState(raw: unknown, day: string): AutopilotState {
   state.emailStopped = asStringMap(r.emailStopped);
   state.emailedOnFail = asStringMap(r.emailedOnFail);
   state.leadEmails = asStringMap(r.leadEmails);
+  state.lastAck = asStringMap(r.lastAck);
   state.autoFirstSince = typeof r.autoFirstSince === 'string' && !Number.isNaN(Date.parse(r.autoFirstSince)) ? r.autoFirstSince : null;
   state.emailOnFailSince = typeof r.emailOnFailSince === 'string' && !Number.isNaN(Date.parse(r.emailOnFailSince)) ? r.emailOnFailSince : null;
   const items = asRecord(r.items);

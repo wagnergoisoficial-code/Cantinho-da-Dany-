@@ -168,6 +168,9 @@ export const LEGAL_END_HOUR = 20;
  */
 export const FIRST_REPLY_MIN_HOUR = 7;
 
+/** firstStartHour = 0: a 1ª resposta ao formulário sai na hora, em qualquer horário (decisão do dono). */
+export const FIRST_REPLY_ANYTIME = 0;
+
 export function firstMessageWindow(s: {
   firstStartHour?: number;
   windowStartHour?: number;
@@ -175,6 +178,9 @@ export function firstMessageWindow(s: {
   sendOnSunday?: boolean;
 }): SendingWindow {
   const base = windowFromSettings(s);
+  if (s.firstStartHour === FIRST_REPLY_ANYTIME) {
+    return { ...base, startHour: 0, endHour: 24, days: [0, 1, 2, 3, 4, 5, 6] };
+  }
   const wanted = Math.round(Number(s.firstStartHour) || base.startHour);
   const start = Math.min(Math.max(wanted, FIRST_REPLY_MIN_HOUR), base.endHour - 1);
   return { ...base, startHour: start };
@@ -193,6 +199,7 @@ export function windowFromSettings(s: { windowStartHour?: number; windowEndHour?
 }
 
 export function describeWindow(w: SendingWindow): string {
+  if (w.startHour === 0 && w.endHour >= 24) return 'qualquer horário';
   return `${w.startHour}h às ${w.endHour}h, ${w.days.includes(0) ? 'todos os dias' : 'segunda a sábado'}`;
 }
 
@@ -232,6 +239,45 @@ export function nextWindowOpening(now: Date, window: SendingWindow = DEFAULT_WIN
 export function isWithinSendingWindow(date: Date, window: SendingWindow = DEFAULT_WINDOW): boolean {
   const { hour, day } = localHourAndDay(date, window.timeZone);
   return window.days.includes(day) && hour >= window.startHour && hour < window.endHour;
+}
+
+// ---------- aviso na hora (cliente escreveu) ----------
+//
+// Quando a cliente ESCREVE e a resposta de verdade não vai sair sozinha agora
+// (preço, agendar, reclamação, "é robô?", pediu ligação, modo aprovar...), ela
+// recebe na hora um aviso curto e a Dany é avisada. Resposta a quem escreveu
+// não é "telephonic sales call" (CT 42-284(18)(B)(i)) nem "telephone
+// solicitation" (47 CFR 64.1200(f)(15)), então sai a qualquer hora.
+
+/** Não manda outro aviso para o mesmo número antes disso (ela mandou várias seguidas). */
+export const ACK_MIN_GAP_MS = 2 * 60 * 60_000;
+
+export const DEFAULT_ACK_TEXT_IN_HOURS = 'Hi{name}, got your message! Dany will get back to you shortly.';
+export const DEFAULT_ACK_TEXT_AFTER_HOURS = 'Hi{name}, got your message! Dany will get back to you first thing in the morning.';
+
+/** Primeiro nome limpo (sem número, sem "Lead", até 20 letras). */
+export function firstNameForText(name: string): string {
+  const first = (name || '').trim().split(/\s+/)[0] || '';
+  const clean = first.replace(/[^A-Za-zÀ-ÿ'-]/g, '');
+  if (clean.length < 2 || /^(lead|cliente|client|test|teste)$/i.test(clean)) return '';
+  return clean.charAt(0).toUpperCase() + clean.slice(1, 20).toLowerCase();
+}
+
+/** Texto do aviso: o das Configurações (com {name}) ou o padrão, conforme o horário. */
+export function buildAckText(template: string, leadName: string, inBusinessHours: boolean): string {
+  const base = (template || '').trim() || (inBusinessHours ? DEFAULT_ACK_TEXT_IN_HOURS : DEFAULT_ACK_TEXT_AFTER_HOURS);
+  const first = firstNameForText(leadName);
+  return base
+    .replace(/\s?\{name\}/gi, first ? ` ${first}` : '')
+    .replace(/\{nome\}/gi, first)
+    .replace(/\s+([,!.?])/g, '$1')
+    .trim()
+    .slice(0, 300);
+}
+
+/** Motivos em que o aviso NÃO cabe (ela disse que não quer: não insistir). */
+export function ackNotWanted(reasons: string[]): boolean {
+  return reasons.some((r) => /disse não/i.test(r));
 }
 
 // ---------- seguimento ----------
