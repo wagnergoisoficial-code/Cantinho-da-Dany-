@@ -717,7 +717,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
               disabled={busy === 'settings'}
               onChange={(e) => saveSettings({ autoFirstSms: e.target.checked })}
             />
-            Lead novo com telefone: a 1ª mensagem vai por SMS sozinha, sem clique (9h às 20h; chegou de madrugada, sai às 9h)
+            Lead novo com telefone: a 1ª mensagem vai por SMS sozinha, sem clique ({settings.firstStartHour === 0 ? 'na hora, a qualquer horário' : `a partir das ${settings.firstStartHour ?? 9}h até 20h; chegou de madrugada, sai às ${settings.firstStartHour ?? 9}h`})
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input

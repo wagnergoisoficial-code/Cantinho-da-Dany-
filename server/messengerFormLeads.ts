@@ -114,3 +114,26 @@ export function messengerFormLeads(threads: MessengerLikeThread[], nowMs: number
   }
   return out;
 }
+
+/**
+ * Telefone que a cliente deu dentro da conversa do Messenger (formulário ou "my number is ...").
+ * Serve para responder por SMS enquanto a Meta não deixa o app responder no Messenger.
+ * Procura da mensagem dela mais nova para a mais velha; formulário tem prioridade.
+ */
+export function phoneFromMessengerThread(messages: MessengerLikeMessage[]): string {
+  const inbound = messages
+    .filter((m) => m.direction === 'in' && !m.auto && m.text)
+    .sort((a, b) => b.at.localeCompare(a.at));
+  for (const m of inbound) {
+    if (!looksLikeMessengerForm(m.text)) continue;
+    const pairs = parseFormPairs(m.text);
+    const phoneAnswer = pairs.find((p) => /phone|mobile/i.test(p.question))?.answer || '';
+    const phone = extractUsPhone(phoneAnswer) || extractUsPhone(m.text);
+    if (phone) return phone;
+  }
+  for (const m of inbound) {
+    const phone = extractUsPhone(m.text);
+    if (phone) return phone;
+  }
+  return '';
+}
