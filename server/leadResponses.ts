@@ -339,14 +339,19 @@ export function createFirestoreResponseStore(getDb: () => Firestore | null): Lea
     console.warn('Respondido: Firestore indisponível, usando memória.', err instanceof Error ? err.message : err);
   };
   const ref = (db: Firestore) => db.collection('serverOnly').doc('leadResponses');
+  // Leitura guardada por 45 s (várias rodadas por minuto liam o mesmo documento).
+  let cache: { at: number; json: string } | null = null;
   return {
     async load() {
       const db = getDb();
       if (!db) return fallback.load();
+      if (cache && Date.now() - cache.at < 45_000) return JSON.parse(cache.json);
       try {
         const snap = await ref(db).get();
         const data = snap.exists ? (snap.data() as { leads?: unknown }) : {};
-        return sanitizeMap(data.leads);
+        const map = sanitizeMap(data.leads);
+        cache = { at: Date.now(), json: JSON.stringify(map) };
+        return map;
       } catch (err) {
         warn(err);
         return fallback.load();
@@ -358,6 +363,7 @@ export function createFirestoreResponseStore(getDb: () => Firestore | null): Lea
       const db = getDb();
       if (!db) return;
       try {
+        cache = null;
         await db.runTransaction(async (tx) => {
           const snap = await tx.get(ref(db));
           const current = sanitizeMap(snap.exists ? (snap.data() as { leads?: unknown }).leads : {});
@@ -376,6 +382,7 @@ export function createFirestoreResponseStore(getDb: () => Firestore | null): Lea
       const db = getDb();
       if (!db) return;
       try {
+        cache = null;
         await db.runTransaction(async (tx) => {
           const snap = await tx.get(ref(db));
           const current = sanitizeMap(snap.exists ? (snap.data() as { leads?: unknown }).leads : {});
@@ -391,6 +398,7 @@ export function createFirestoreResponseStore(getDb: () => Firestore | null): Lea
       const db = getDb();
       if (!db) return fallback.markResponded(id, arrivedAt, nowIso, test);
       try {
+        cache = null;
         return await db.runTransaction(async (tx) => {
           const snap = await tx.get(ref(db));
           const current = sanitizeMap(snap.exists ? (snap.data() as { leads?: unknown }).leads : {});

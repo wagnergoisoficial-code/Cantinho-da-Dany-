@@ -347,6 +347,9 @@ export function shouldWriteState(beforeFingerprint: string, beforeTickAt: string
   return next - prev >= TICK_HEARTBEAT_MS;
 }
 
+/** Quanto tempo uma leitura do banco vale (economiza a cota diária de leituras). */
+export const READ_CACHE_MS = 45_000;
+
 export interface AutopilotStore {
   read(day: string): Promise<AutopilotState>;
   /** Lê, muda e grava de uma vez (transação no Firestore). */
@@ -366,6 +369,10 @@ export function createAutopilotStore(getDb: () => Firestore | null): AutopilotSt
       shared: ctx.shared,
       leads: Object.fromEntries(Object.entries(ctx.leads).map(([k, v]) => [k, { ...v, updatedAt: '' }])),
     });
+  // Leitura guardada por pouco tempo: várias rodadas por minuto (relógio do Cloud,
+  // app aberto em 2 aparelhos, servidor) liam o mesmo documento grande do banco.
+  let stateCache: { at: number; data: unknown } | null = null;
+  let contextCache: { at: number; ctx: AutopilotContext } | null = null;
   let queue: Promise<unknown> = Promise.resolve();
 
   const serialize = <T>(task: () => Promise<T>): Promise<T> => {
@@ -378,8 +385,13 @@ export function createAutopilotStore(getDb: () => Firestore | null): AutopilotSt
     async read(day) {
       const db = getDb();
       if (!db) return normalizeState(memState, day);
+      if (stateCache && Date.now() - stateCache.at < READ_CACHE_MS) {
+        return normalizeState(JSON.parse(JSON.stringify(stateCache.data)), day);
+      }
       const snap = await db.collection('serverOnly').doc('autopilot').get();
-      return normalizeState(snap.exists ? snap.data() : null, day);
+      const data = snap.exists ? snap.data() : null;
+      stateCache = { at: Date.now(), data: JSON.parse(JSON.stringify(data ?? null)) };
+      return normalizeState(data, day);
     },
     update(day, fn) {
       return serialize(async () => {
@@ -404,19 +416,26 @@ export function createAutopilotStore(getDb: () => Firestore | null): AutopilotSt
           if (!shouldWriteState(before, beforeTick, state)) return { state, result };
           tx.set(ref, JSON.parse(JSON.stringify(state)));
           return { state, result };
+        }).then((out) => {
+          // Depois da transação o estado certo é o que acabou de ser lido/gravado.
+          stateCache = null;
+          return out;
         });
       });
     },
     async readContext() {
       const db = getDb();
       if (!db) return memContext;
+      if (contextCache && Date.now() - contextCache.at < READ_CACHE_MS) return contextCache.ctx;
       const snap = await db.collection('serverOnly').doc('autopilotContext').get();
       const data = asRecord(snap.exists ? snap.data() : null);
-      return {
+      const ctx: AutopilotContext = {
         shared: asRecord(data.shared),
         leads: asRecord(data.leads) as unknown as Record<string, LeadContextEntry>,
         updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null,
       };
+      contextCache = { at: Date.now(), ctx };
+      return ctx;
     },
     async writeContext(ctx) {
       const db = getDb();
@@ -430,6 +449,7 @@ export function createAutopilotStore(getDb: () => Firestore | null): AutopilotSt
       const json = contextJson(clean);
       if (json === lastContextJson && Date.now() - lastContextWriteAt < 60 * 60_000) return;
       await db.collection('serverOnly').doc('autopilotContext').set(clean);
+      contextCache = { at: Date.now(), ctx: clean };
       lastContextJson = json;
       lastContextWriteAt = Date.now();
     },

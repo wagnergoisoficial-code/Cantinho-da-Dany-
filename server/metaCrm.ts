@@ -239,13 +239,17 @@ export interface MetaCrmStore {
 /** Firestore com plano B na memória (se o Firestore falhar, o modo volta a "off" ao reiniciar). */
 export function createMetaCrmStore(getDb: () => Firestore | null): MetaCrmStore {
   let memory = emptyState();
+  let loadedAt = 0;
   return {
     async load() {
       const db = getDb();
       if (!db) return { ...memory, sent: [...memory.sent] };
+      // Só este servidor grava esse documento: lê do banco no máximo a cada 5 min.
+      if (Date.now() - loadedAt < 5 * 60_000) return { ...memory, sent: [...memory.sent] };
       try {
         const snap = await db.collection('serverOnly').doc('metaCrm').get();
         if (snap.exists) memory = normalizeState(snap.data());
+        loadedAt = Date.now();
       } catch (err) {
         console.warn('Meta CRM: Firestore indisponível, usando memória.', err instanceof Error ? err.message : err);
       }
