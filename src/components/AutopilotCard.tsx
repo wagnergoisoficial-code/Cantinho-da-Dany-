@@ -339,7 +339,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                 ? 'Desligado.'
                 : settings.smsMode === 'approve'
                 ? 'Prepara as respostas. Nada sai sem o seu clique.'
-                : `Cliente escreveu: responde sozinho em ${settings.autoSendDelayMinutes ?? 2} min, a qualquer hora. 1ª mensagem, seguimentos e ligação da IA: só ${state?.windowLabel || '9h às 20h'} (lei de CT).`
+                : `Cliente escreveu: responde sozinho ${settings.autoSendDelayMinutes === 0 ? 'na hora' : `em ${settings.autoSendDelayMinutes ?? 2} min`}, a qualquer hora. 1ª mensagem, seguimentos e ligação da IA: só ${state?.windowLabel || '9h às 20h'} (lei de CT).`
               : 'Carregando…'}
           </p>
         </div>
@@ -442,9 +442,9 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
               onChange={(e) => saveSettings({ autoSendDelayMinutes: Number(e.target.value) })}
               className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
             >
-              {[1, 2, 3, 5, 10].map((m) => (
+              {[0, 1, 2, 3, 5, 10].map((m) => (
                 <option key={m} value={m}>
-                  {m} min
+                  {m === 0 ? 'Na hora' : `${m} min`}
                 </option>
               ))}
             </select>

@@ -141,6 +141,18 @@ test('automático: espera configurável (5 min) segura o envio', async () => {
   assert.equal(r.autoSent, 1);
 });
 
+test('automático: espera "Na hora" (0) envia na mesma rodada', async () => {
+  const t = { phone, optedOut: false, messages: [out('SM1', 'Hi Ann, $180.', '2026-12-09T15:00:00Z'), inn('SM2', 'Do you bring supplies?', '2026-12-09T15:05:00Z')] };
+  const { deps, store, sent } = setup([t], '2026-12-09T15:06:00Z');
+  await store.update('2026-12-09', (s) => {
+    s.settings.smsMode = 'auto_delay';
+    s.settings.autoSendDelayMinutes = 0;
+  });
+  const r = await runAutopilotTick(deps);
+  assert.equal(r.autoSent, 1);
+  assert.equal(sent.length, 1);
+});
+
 test('Messenger: responde dentro de 24 h, sem seguimento e usa o nome do Messenger', async () => {
   const fresh = { phone: 'fb:1234567890', name: 'Kay K.', optedOut: false, messages: [inn('m1', 'How much for 2 bedrooms?', '2026-12-09T15:05:00Z')] };
   const old = { phone: 'fb:999999999', name: 'Old', optedOut: false, messages: [inn('m2', 'Hi?', '2026-12-07T10:00:00Z')] };

@@ -38,7 +38,8 @@ export const DEFAULT_AUTO_SEND_DELAY_MS = 2 * 60_000;
 
 export function autoSendDelayMs(minutes: number | undefined): number {
   const n = Number(minutes);
-  return Number.isFinite(n) && n >= 1 && n <= 10 ? Math.round(n) * 60_000 : DEFAULT_AUTO_SEND_DELAY_MS;
+  // 0 = na hora: sai na mesma rodada em que a resposta fica pronta.
+  return Number.isFinite(n) && n >= 0 && n <= 10 ? Math.round(n) * 60_000 : DEFAULT_AUTO_SEND_DELAY_MS;
 }
 /** No máximo quantas conversas novas o Claude prepara por rodada (custo e tempo). */
 export const MAX_DRAFTS_PER_TICK = 6;
