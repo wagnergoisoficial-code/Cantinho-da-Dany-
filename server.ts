@@ -3871,6 +3871,8 @@ async function applyFirstOfferList(raw: unknown): Promise<{ created: number; cre
     return { ...r, createdLeadIds: Object.keys(s.firstDone).filter((id) => !before.has(id)) };
   });
   if (result.created > 0) console.log(`Atendimento automático: ${result.created} 1ª(s) mensagem(ns) de lead novo prontas`);
+  const fbmSkips = typeof result.skipped === "object" ? Object.entries(result.skipped).filter(([id]) => id.startsWith("fbm-")) : [];
+  if (fbmSkips.length > 0) console.log(`Lead do Messenger: 1ª mensagem não criada: ${fbmSkips.map(([, why]) => why).join("; ")}`);
   return { created: result.created, createdLeadIds: result.createdLeadIds, skipped: result.skipped };
 }
 
@@ -3987,11 +3989,13 @@ async function loadMessengerFormLeads(): Promise<FacebookLeadDto[]> {
     const { threads } = await loadMessengerThreads(false);
     const settings = (await autopilotStore.read(autopilotDay(new Date()))).settings;
     const ownerPhones = ownerPhonesExceptTest(settings);
-    return messengerFormLeads(
+    const found = messengerFormLeads(
       threads.map((t) => ({ psid: t.psid, name: t.name, messages: t.messages.filter((m) => !m.auto) })),
       Date.now(),
       SERVER_FIRST_MAX_AGE_MS
     ).filter((l) => !isTestPhone(l.phone) && !ownerPhones.has(l.phone));
+    if (found.length > 0) console.log(`Lead do Messenger: ${found.length} formulário(s) com telefone.`);
+    return found;
   } catch (err) {
     console.warn('Lead do Messenger: não li as conversas:', err instanceof Error ? err.message : err);
     return [];
@@ -4188,8 +4192,14 @@ async function runLeadResponseRound(): Promise<void> {
         store: leadAlertStore,
         onAlerted: markLeadsAlerted,
         loadLeads: async () => {
-          const leads = await loadRecentLeadsForResponses();
+          // Mesmo que o verificador de fora: quem rodar primeiro faz tudo (o outro
+          // pula por "verificado há menos de 1 minuto"). Antes, com o app aberto,
+          // a 1ª mensagem do servidor e o lead do Messenger nunca rodavam.
+          const leads = [...(await loadRecentLeadsForResponses()), ...(await loadMessengerFormLeads())];
           await registerLeadArrivals(leads);
+          await prepareFirstMessagesOnServer(leads).catch((err) =>
+            console.error('1ª mensagem (servidor): erro:', err instanceof Error ? err.message : err)
+          );
           return leads;
         },
       }).catch((err) => console.error('Aviso de lead (rodada):', err instanceof Error ? err.message : err));
