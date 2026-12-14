@@ -295,6 +295,26 @@ export function pruneItems(items: Record<string, AutopilotItem>): Record<string,
   return out;
 }
 
+/** Batida do relógio ("Última verificação") só é gravada sozinha a cada 15 min. */
+export const TICK_HEARTBEAT_MS = 15 * 60_000;
+
+/** Tudo do estado menos a hora/resumo da última rodada (que muda a cada minuto). */
+export function stateFingerprint(state: AutopilotState): string {
+  const { lastTickAt: _at, lastTickSummary: _sum, ...rest } = JSON.parse(JSON.stringify(state)) as AutopilotState;
+  return JSON.stringify(rest);
+}
+
+/** Grava se mudou algo além da batida, ou se a última batida gravada ficou velha. */
+export function shouldWriteState(beforeFingerprint: string, beforeTickAt: string | null, after: AutopilotState): boolean {
+  if (!beforeFingerprint) return true;
+  if (stateFingerprint(after) !== beforeFingerprint) return true;
+  if (after.lastTickAt === beforeTickAt) return false;
+  const prev = beforeTickAt ? Date.parse(beforeTickAt) : NaN;
+  const next = after.lastTickAt ? Date.parse(after.lastTickAt) : NaN;
+  if (!Number.isFinite(prev) || !Number.isFinite(next)) return true;
+  return next - prev >= TICK_HEARTBEAT_MS;
+}
+
 export interface AutopilotStore {
   read(day: string): Promise<AutopilotState>;
   /** Lê, muda e grava de uma vez (transação no Firestore). */
@@ -306,6 +326,14 @@ export interface AutopilotStore {
 export function createAutopilotStore(getDb: () => Firestore | null): AutopilotStore {
   let memState: unknown = null;
   let memContext: AutopilotContext = { shared: {}, leads: {}, updatedAt: null };
+  let lastContextJson: string | null = null;
+  let lastContextWriteAt = 0;
+  /** Contexto sem as horas (updatedAt muda a cada envio mesmo sem mudar nada). */
+  const contextJson = (ctx: AutopilotContext) =>
+    JSON.stringify({
+      shared: ctx.shared,
+      leads: Object.fromEntries(Object.entries(ctx.leads).map(([k, v]) => [k, { ...v, updatedAt: '' }])),
+    });
   let queue: Promise<unknown> = Promise.resolve();
 
   const serialize = <T>(task: () => Promise<T>): Promise<T> => {
@@ -335,8 +363,13 @@ export function createAutopilotStore(getDb: () => Firestore | null): AutopilotSt
         return db.runTransaction(async (tx) => {
           const snap = await tx.get(ref);
           const state = normalizeState(snap.exists ? snap.data() : null, day);
+          const before = snap.exists ? stateFingerprint(state) : '';
+          const beforeTick = state.lastTickAt;
           const result = fn(state);
           state.items = pruneItems(state.items);
+          // Banco grátis tem cota diária de gravação (por KB). Só grava se mudou algo
+          // de verdade; o "Última verificação" é gravado no máximo a cada 15 min.
+          if (!shouldWriteState(before, beforeTick, state)) return { state, result };
           tx.set(ref, JSON.parse(JSON.stringify(state)));
           return { state, result };
         });
@@ -360,7 +393,13 @@ export function createAutopilotStore(getDb: () => Firestore | null): AutopilotSt
         memContext = clean;
         return;
       }
+      // Mesmo conteúdo de antes (o app reenvia de tempos em tempos): só grava de novo
+      // depois de 1 h, para os horários livres não ficarem "velhos" (limite de 2 h).
+      const json = contextJson(clean);
+      if (json === lastContextJson && Date.now() - lastContextWriteAt < 60 * 60_000) return;
       await db.collection('serverOnly').doc('autopilotContext').set(clean);
+      lastContextJson = json;
+      lastContextWriteAt = Date.now();
     },
   };
 }

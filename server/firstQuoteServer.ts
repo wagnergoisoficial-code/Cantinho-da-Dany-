@@ -13,8 +13,13 @@
 
 import type { FacebookLeadDto } from './facebookLeads.ts';
 
-/** Só lead que chegou há pouco: lead mais velho já foi visto pela Dany na tela. */
-export const SERVER_FIRST_MAX_AGE_MS = 3 * 60 * 60_000;
+/**
+ * Até 16 h: lead que chega de noite ainda ganha a 1ª mensagem na manhã seguinte
+ * mesmo se a rodada da noite falhou (ex.: cota do banco estourou, caso Marlene
+ * 13/12). Antes era 3 h e o lead da noite só era atendido quando alguém abria o app.
+ * O app aberto já faz o mesmo até 48 h; lead respondido ou com SMS fica de fora.
+ */
+export const SERVER_FIRST_MAX_AGE_MS = 16 * 60 * 60_000;
 
 export interface ServerOffer {
   leadId: string;
