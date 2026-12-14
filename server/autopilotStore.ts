@@ -44,6 +44,9 @@ export interface AutopilotSettings {
   autoAssist: boolean;
   /** Texto do aviso ({name} = primeiro nome). Vazio = texto padrão (muda dentro/fora do horário). */
   ackText: string;
+  /** Teste: este número (do dono) é tratado como CLIENTE até testClientUntil (máx. 2 h). */
+  testClientPhone: string;
+  testClientUntil: string | null;
   dailyCap: number;
   perContactCap: number;
   updatedAt: string | null;
@@ -69,6 +72,8 @@ export const DEFAULT_SETTINGS: AutopilotSettings = {
   autoAck: true,
   autoAssist: true,
   ackText: '',
+  testClientPhone: '',
+  testClientUntil: null,
   dailyCap: 150,
   perContactCap: 2,
   updatedAt: null,
@@ -266,6 +271,13 @@ export function sanitizeSettings(raw: unknown, base: AutopilotSettings = DEFAULT
     autoAck: typeof r.autoAck === 'boolean' ? r.autoAck : base.autoAck,
     autoAssist: typeof r.autoAssist === 'boolean' ? r.autoAssist : base.autoAssist,
     ackText: typeof r.ackText === 'string' ? r.ackText.replace(/[\r\n]+/g, ' ').trim().slice(0, 300) : base.ackText,
+    testClientPhone: typeof r.testClientPhone === 'string' ? r.testClientPhone.replace(/[^\d+]/g, '').slice(0, 16) : base.testClientPhone || '',
+    testClientUntil: (() => {
+      const v = r.testClientUntil === undefined ? base.testClientUntil : r.testClientUntil;
+      if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) return null;
+      // Nunca mais que 2 h para frente.
+      return new Date(Math.min(Date.parse(v), Date.now() + 2 * 60 * 60_000)).toISOString();
+    })(),
     dailyCap: num(r.dailyCap, base.dailyCap, 1, 300),
     perContactCap: num(r.perContactCap, base.perContactCap, 1, 3),
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : base.updatedAt,
@@ -422,4 +434,10 @@ export function createAutopilotStore(getDb: () => Firestore | null): AutopilotSt
       lastContextWriteAt = Date.now();
     },
   };
+}
+
+/** Número do dono liberado como cliente (teste), se ainda vale. Devolve como está salvo. */
+export function activeTestClientPhone(settings: Pick<AutopilotSettings, 'testClientPhone' | 'testClientUntil'>, nowMs = Date.now()): string {
+  if (!settings.testClientPhone || !settings.testClientUntil) return '';
+  return Date.parse(settings.testClientUntil) > nowMs ? settings.testClientPhone : '';
 }

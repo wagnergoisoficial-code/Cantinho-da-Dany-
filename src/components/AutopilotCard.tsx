@@ -38,6 +38,8 @@ interface AutopilotSettings {
   autoAck?: boolean;
   autoAssist?: boolean;
   ackText?: string;
+  testClientPhone?: string;
+  testClientUntil?: string | null;
   dailyCap: number;
   perContactCap: number;
   updatedAt: string | null;
@@ -505,6 +507,33 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
               </span>
             )}
           </label>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-medium text-slate-700">Testar como cliente (o seu número vira cliente por 1 h):</span>
+            <input
+              id="autopilotTestPhone"
+              type="tel"
+              defaultValue={settings.testClientPhone || ''}
+              placeholder="(203) 555-0100"
+              className="rounded-md border border-slate-300 px-2 py-1.5 text-sm w-40"
+            />
+            <button
+              type="button"
+              disabled={busy === 'settings'}
+              onClick={() => {
+                const el = document.getElementById('autopilotTestPhone') as HTMLInputElement | null;
+                const phone = (el?.value || '').trim();
+                saveSettings({ testClientPhone: phone, testClientUntil: phone ? new Date(Date.now() + 60 * 60_000).toISOString() : null });
+              }}
+              className="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+            >
+              Liberar por 1 h
+            </button>
+            {settings.testClientUntil && Date.parse(settings.testClientUntil) > Date.now() && (
+              <span className="text-xs font-semibold text-emerald-800">
+                Teste ligado até {new Date(settings.testClientUntil).toLocaleTimeString('pt-BR', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
+          </div>
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
