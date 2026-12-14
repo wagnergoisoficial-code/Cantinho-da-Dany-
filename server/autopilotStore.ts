@@ -256,7 +256,7 @@ export function sanitizeSettings(raw: unknown, base: AutopilotSettings = DEFAULT
     smsMode: mode,
     autoFollowUps: typeof r.autoFollowUps === 'boolean' ? r.autoFollowUps : base.autoFollowUps,
     ownerAlerts: typeof r.ownerAlerts === 'boolean' ? r.ownerAlerts : base.ownerAlerts,
-    autoSendDelayMinutes: num(r.autoSendDelayMinutes, base.autoSendDelayMinutes, 1, 10),
+    autoSendDelayMinutes: num(r.autoSendDelayMinutes, base.autoSendDelayMinutes, 0, 10),
     emailFooterAddress:
       typeof r.emailFooterAddress === 'string' ? r.emailFooterAddress.replace(/[\r\n]+/g, ' ').trim().slice(0, 160) : base.emailFooterAddress,
     windowStartHour: num(r.windowStartHour, base.windowStartHour, 9, 19),
