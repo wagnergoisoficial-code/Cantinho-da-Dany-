@@ -63,7 +63,8 @@ import {
 import { createPromotionsStore } from './server/promotionsStore.ts';
 import { runAutopilotTick, type AutopilotDeps, type DraftResult } from './server/autopilot.ts';
 import { applyFirstOffers, sanitizeFirstOffers, withOptOutNotice } from './server/autopilotFirst.ts';
-import { prepareServerFirstMessages } from './server/firstQuoteServer.ts';
+import { prepareServerFirstMessages, SERVER_FIRST_MAX_AGE_MS } from './server/firstQuoteServer.ts';
+import { messengerFormLeads } from './server/messengerFormLeads.ts';
 import { buildServerFirstOffers, upgradeServerConfig } from './server/generated/firstQuote.js';
 import { buildEmailFromSms, emailFooterProblem, FIRST_EMAIL_SUBJECT } from './server/emailRules.ts';
 import { getVapiStatus, placeVapiCall, removeVapiKey, saveVapiKey } from './server/vapiCaller.ts';
@@ -93,6 +94,8 @@ import {
   MAX_CONTEXT_LEADS,
   knownEmailFor,
   rememberLeadEmail,
+  activeTestClientPhone,
+  type AutopilotState,
   type AutopilotContext,
   type LeadContextEntry,
   type AutopilotItem,
@@ -3098,7 +3101,20 @@ app.put('/api/promotions', requireApiAuth, async (req: AuthenticatedRequest, res
 });
 const metaCrmStore = createMetaCrmStore(getServerFirestore);
 
+/** Número do dono em teste como cliente (até quando): não recebe aviso de dono, para não misturar com a conversa do teste. */
+let ownerTestPhone: { phone: string; until: number } = { phone: '', until: 0 };
+
+function rememberOwnerTestPhone(settings: AutopilotState['settings'] | null) {
+  if (!settings) return;
+  const phone = normalizeUsPhone(activeTestClientPhone(settings));
+  ownerTestPhone = phone && settings.testClientUntil ? { phone, until: Date.parse(settings.testClientUntil) } : { phone: '', until: 0 };
+}
+
 async function sendOwnerAlertSms(to: string, text: string) {
+  if (ownerTestPhone.phone && to === ownerTestPhone.phone && Date.now() < ownerTestPhone.until) {
+    console.log('Aviso ao dono não enviado: número em teste como cliente.');
+    return;
+  }
   const cfg = getTwilioConfig();
   const form: Record<string, string> = { To: to, Body: text.slice(0, SMS_MAX_BODY_CHARS) };
   if (cfg.messagingServiceSid) form.MessagingServiceSid = cfg.messagingServiceSid;
@@ -3281,8 +3297,28 @@ async function autopilotDraftFollowUp(thread: AutoThread, decision: AutoDecision
   };
 }
 
-async function autopilotLoadThreads(): Promise<AutoThread[]> {
-  const ownerPhones = new Set(getLeadAlertConfig(normalizeUsPhone).phones);
+/** Números do dono (não são clientes), menos o número liberado para teste como cliente. */
+function ownerPhonesExceptTest(settings: AutopilotState['settings'] | null): Set<string> {
+  rememberOwnerTestPhone(settings);
+  const owners = new Set(getLeadAlertConfig(normalizeUsPhone).phones);
+  const test = settings ? normalizeUsPhone(activeTestClientPhone(settings)) : '';
+  if (test) owners.delete(test);
+  return owners;
+}
+
+/**
+ * Teste como cliente: o número do dono tem um monte de avisos antigos (SMS de lead
+ * novo). No teste, só contam as mensagens de depois que o teste foi ligado.
+ */
+function testClientSince(settings: AutopilotState['settings'] | null): { phone: string; since: string } {
+  const phone = settings ? normalizeUsPhone(activeTestClientPhone(settings)) : '';
+  if (!phone || !settings?.testClientUntil) return { phone: '', since: '' };
+  return { phone, since: new Date(Date.parse(settings.testClientUntil) - 60 * 60_000).toISOString() };
+}
+
+async function autopilotLoadThreads(settings: AutopilotState['settings'] | null = null): Promise<AutoThread[]> {
+  const ownerPhones = ownerPhonesExceptTest(settings);
+  const testSince = testClientSince(settings);
   const threads = await loadSmsThreads(true);
   const cutoff = Date.now() - 30 * 24 * 60 * 60_000;
   return threads
@@ -3290,7 +3326,7 @@ async function autopilotLoadThreads(): Promise<AutoThread[]> {
     .map((t) => ({
       phone: t.phone,
       optedOut: t.optedOut,
-      messages: t.messages.map((m) => ({
+      messages: t.messages.filter((m) => t.phone !== testSince.phone || m.at >= testSince.since).map((m) => ({
         sid: m.sid,
         direction: m.direction,
         body: m.body,
@@ -3384,7 +3420,7 @@ function buildAutopilotDeps(): AutopilotDeps {
   return {
     store: autopilotStore,
     loadThreads: async (settings) => {
-      const sms = await autopilotLoadThreads();
+      const sms = await autopilotLoadThreads(settings);
       return settings.messengerEnabled ? [...sms, ...(await autopilotLoadMessengerThreads())] : sms;
     },
     leadNameFor: async (phone) => {
@@ -3508,6 +3544,7 @@ app.post('/api/autopilot/settings', requireApiAuth, async (req: AuthenticatedReq
     console.log(
       `Atendimento automático: ${req.authenticatedUser?.email || 'usuário'} mudou para modo=${state.settings.smsMode} pausado=${state.settings.paused}`
     );
+    rememberOwnerTestPhone(state.settings);
     return res.json({ settings: state.settings });
   } catch (err) {
     console.error('Atendimento automático: erro ao salvar configurações:', err);
@@ -3797,7 +3834,8 @@ app.post('/api/autopilot/context', requireApiAuth, async (req, res) => {
 // fechado (server/firstQuoteServer.ts, mesmo código da calculadora). O envio é
 // da rodada do atendimento automático, com as travas de sempre.
 async function applyFirstOfferList(raw: unknown): Promise<{ created: number; createdLeadIds: string[]; skipped: string | Record<string, string> }> {
-  const ownerPhones = new Set(getLeadAlertConfig(normalizeUsPhone).phones);
+  const settingsNow = (await autopilotStore.read(autopilotDay(new Date()))).settings;
+  const ownerPhones = ownerPhonesExceptTest(settingsNow);
   const offers = sanitizeFirstOffers(
     raw,
     (v) => normalizeUsPhone(v),
@@ -3821,7 +3859,12 @@ async function applyFirstOfferList(raw: unknown): Promise<{ created: number; cre
   if (pending.length === 0) return { created: 0, createdLeadIds: [], skipped: {} };
   // Qualquer SMS já trocado com o número (de qualquer data) = não é 1ª mensagem.
   const threads = await loadSmsThreads(true);
-  const contacted = new Set(threads.filter((t) => t.messages.length > 0).map((t) => t.phone));
+  const testSince = testClientSince(current.settings);
+  const contacted = new Set(
+    threads
+      .filter((t) => (t.phone === testSince.phone ? t.messages.some((m) => m.at >= testSince.since) : t.messages.length > 0))
+      .map((t) => t.phone)
+  );
   const { result } = await autopilotStore.update(day, (s) => {
     const before = new Set(Object.keys(s.firstDone));
     const r = applyFirstOffers(s, pending, contacted, now);
@@ -3938,6 +3981,23 @@ async function loadQuoteCalendarEvents(): Promise<unknown[] | null> {
 
 let lastQuoteConfigWarnAt = 0;
 
+async function loadMessengerFormLeads(): Promise<FacebookLeadDto[]> {
+  if (!getMetaConfig().configured) return [];
+  try {
+    const { threads } = await loadMessengerThreads(false);
+    const settings = (await autopilotStore.read(autopilotDay(new Date()))).settings;
+    const ownerPhones = ownerPhonesExceptTest(settings);
+    return messengerFormLeads(
+      threads.map((t) => ({ psid: t.psid, name: t.name, messages: t.messages.filter((m) => !m.auto) })),
+      Date.now(),
+      SERVER_FIRST_MAX_AGE_MS
+    ).filter((l) => !isTestPhone(l.phone) && !ownerPhones.has(l.phone));
+  } catch (err) {
+    console.warn('Lead do Messenger: não li as conversas:', err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
 async function prepareFirstMessagesOnServer(leads: FacebookLeadDto[]) {
   return prepareServerFirstMessages(leads, {
     buildOffers: async (fresh) => {
@@ -4005,7 +4065,10 @@ app.post('/api/lead-alerts/check', async (req, res) => {
         ).catch(() => undefined);
         // Leads do site também avisam (mesmo SMS para a Dany).
         const site = await loadSiteLeads({ days: 1 }).catch(() => ({ leads: [] as FacebookLeadDto[] }));
-        const all = [...leads, ...site.leads];
+        // Formulário do anúncio que chegou pelo Messenger: vira lead com o telefone
+        // que ela escreveu (a 1ª mensagem sai por SMS, a Meta ainda não deixa responder lá).
+        const messenger = await loadMessengerFormLeads();
+        const all = [...leads, ...site.leads, ...messenger];
         await registerLeadArrivals(all);
         // App fechado: o servidor já deixa a 1ª mensagem pronta (a rodada do
         // atendimento automático envia, com as travas de horário).
