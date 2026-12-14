@@ -38,7 +38,9 @@ test('modo aprovar: prepara rascunho e NÃO envia', async () => {
   const { deps, store, sent } = setup([t], '2026-12-09T15:06:00Z');
   const r = await runAutopilotTick(deps);
   assert.equal(r.drafts, 1);
-  assert.equal(sent.length, 0);
+  assert.equal(sent.length, 1, 'só o aviso curto sai na hora');
+  assert.match(sent[0].text, /got your message/i);
+  assert.equal(r.acksSent, 1);
   const s = await store.read('2026-12-09');
   const items = Object.values(s.items);
   assert.equal(items.length, 1);
@@ -82,6 +84,8 @@ test('automático: cliente mandou outra mensagem no meio = não envia o rascunho
   const { deps, store, sent, setClock } = setup([t], '2026-12-09T15:06:00Z');
   await store.update('2026-12-09', (s) => {
     s.settings.smsMode = 'auto_delay';
+    s.settings.autoAssist = false;
+    s.settings.autoAck = false;
   });
   await runAutopilotTick(deps);
   msgs.push(inn('SM3', 'Can you do it cheaper?', '2026-12-09T15:08:00Z'));
@@ -91,7 +95,7 @@ test('automático: cliente mandou outra mensagem no meio = não envia o rascunho
   const s = await store.read('2026-12-09');
   const open = Object.values(s.items).filter((i) => i.status === 'draft');
   assert.equal(open.length, 1, 'pedido de desconto: resposta pronta para a Dany');
-  assert.equal(open[0].sendAfter, null, 'objeção de preço nunca sai sozinha');
+  assert.equal(open[0].sendAfter, null, 'com a opção desligada, objeção de preço não sai sozinha');
 });
 
 test('pediu ligação: vai para a Dany e avisa se o aviso estiver ligado', async () => {
@@ -178,6 +182,9 @@ test('ligação da IA: só com a opção ligada, no automático e no horário', 
 test('agendado pela Dany fora do horário: sai sozinho quando abre, mesmo no modo aprovar', async () => {
   const t = { phone, optedOut: false, messages: [out('SM1', 'Hi Ann, $180.', '2026-12-09T23:00:00Z'), inn('SM2', 'Do you bring supplies?', '2026-12-10T01:20:00Z')] };
   const { deps, store, sent, setClock } = setup([t], '2026-12-10T01:30:00Z'); // 20:30 em CT
+  await store.update('2026-12-10', (s) => {
+    s.settings.autoAck = false;
+  });
   await runAutopilotTick(deps);
   await store.update('2026-12-10', (s) => {
     const it = Object.values(s.items)[0];
@@ -199,6 +206,9 @@ test('agendado: pausado ou cliente escreveu de novo = não sai e volta para a Da
   const msgs = [out('SM1', 'Hi Ann, $180.', '2026-12-09T23:00:00Z'), inn('SM2', 'Do you bring supplies?', '2026-12-10T01:20:00Z')];
   const t = { phone, optedOut: false, messages: msgs };
   const { deps, store, sent, setClock } = setup([t], '2026-12-10T01:30:00Z');
+  await store.update('2026-12-10', (s) => {
+    s.settings.autoAck = false;
+  });
   await runAutopilotTick(deps);
   await store.update('2026-12-10', (s) => {
     const it = Object.values(s.items)[0];
@@ -433,4 +443,77 @@ test('1ª resposta ao formulário com início às 7h: sai às 7h; seguimento con
   setClock('2026-12-10T12:01:00Z');
   await runAutopilotTick(deps);
   assert.equal(sent.length, 1);
+});
+
+// ---------- cliente escreveu: resposta ou aviso na hora, a qualquer horário ----------
+
+test('21h de domingo, perguntou preço: a resposta pronta sai sozinha (modo automático)', async () => {
+  // 2026-12-14T02:00Z = domingo 21h em CT
+  const t = { phone, optedOut: false, messages: [out('SM1', 'Hi Ann, $180.', '2026-12-13T20:00:00Z'), inn('SM2', 'Can you do it cheaper?', '2026-12-14T02:00:00Z')] };
+  const { deps, store, sent, setClock } = setup([t], '2026-12-14T02:01:00Z');
+  await store.update('2026-12-14', (s) => {
+    s.settings.smsMode = 'auto_delay';
+  });
+  await runAutopilotTick(deps);
+  assert.equal(sent.length, 0, 'espera de 2 min');
+  setClock('2026-12-14T02:04:00Z');
+  const r = await runAutopilotTick(deps);
+  assert.equal(r.autoSent, 1);
+  assert.equal(sent.length, 1, 'só a resposta, sem aviso extra');
+});
+
+test('reclamação às 23h: aviso curto na hora + SMS para o dono; só 1 aviso em 2 h', async () => {
+  const msgs = [out('SM1', 'Hi Ann, $180.', '2026-12-14T00:00:00Z'), inn('SM2', 'I am not happy with the cleaning', '2026-12-14T04:00:00Z')];
+  const t = { phone, name: 'ann smith', optedOut: false, messages: msgs };
+  const { deps, store, sent, alerts, setClock } = setup([t], '2026-12-14T04:01:00Z');
+  await store.update('2026-12-14', (s) => {
+    s.settings.smsMode = 'auto_delay';
+    s.settings.ownerAlerts = true;
+  });
+  const r = await runAutopilotTick(deps);
+  assert.equal(r.acksSent, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].text, 'Hi Ann, got your message! Dany will get back to you first thing in the morning.');
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /já recebeu um aviso/);
+  const it = Object.values((await store.read('2026-12-14')).items)[0];
+  assert.equal(it.status, 'needs_dany');
+  assert.ok(it.ackSentAt && it.ackSentAt !== 'sending');
+  // Ela manda outra 10 min depois: nada de novo aviso.
+  msgs.push(inn('SM3', 'Hello??', '2026-12-14T04:10:00Z'));
+  setClock('2026-12-14T04:11:00Z');
+  await runAutopilotTick(deps);
+  assert.equal(sent.filter((m) => /got your message/.test(m.text)).length, 1);
+});
+
+test('aviso: não vai para quem pediu STOP, quem disse "não" ou com a opção desligada', async () => {
+  const stop = { phone: '+12035550121', optedOut: false, messages: [inn('a1', 'STOP', '2026-12-14T04:00:00Z')] };
+  const no = { phone: '+12035550122', optedOut: false, messages: [out('b0', 'Hi', '2026-12-14T00:00:00Z'), inn('b1', 'No thanks, found someone', '2026-12-14T04:00:00Z')] };
+  const { deps, store, sent } = setup([stop, no], '2026-12-14T04:01:00Z');
+  await store.update('2026-12-14', (s) => {
+    s.settings.autoAssist = false;
+  });
+  await runAutopilotTick(deps);
+  assert.equal(sent.length, 0);
+
+  const robot = { phone: '+12035550123', optedOut: false, messages: [inn('c1', 'Are you a bot?', '2026-12-14T04:00:00Z')] };
+  const b = setup([robot], '2026-12-14T04:01:00Z');
+  await b.store.update('2026-12-14', (s) => {
+    s.settings.autoAck = false;
+  });
+  await runAutopilotTick(b.deps);
+  assert.equal(b.sent.length, 0);
+});
+
+test('aviso que falhou no Twilio fica registrado e não trava a rodada', async () => {
+  const t = { phone, optedOut: false, messages: [inn('SM2', 'Are you insured?', '2026-12-14T04:00:00Z')] };
+  const { deps, store } = setup([t], '2026-12-14T04:01:00Z');
+  deps.sendSms = async () => {
+    throw new Error('Twilio 30003');
+  };
+  const r = await runAutopilotTick(deps);
+  assert.equal(r.errors, 1);
+  const it = Object.values((await store.read('2026-12-14')).items)[0];
+  assert.equal(it.ackSentAt, undefined);
+  assert.match(it.ackError || '', /30003/);
 });

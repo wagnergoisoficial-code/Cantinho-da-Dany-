@@ -35,6 +35,9 @@ interface AutopilotSettings {
   autoEmailOnSmsFail?: boolean;
   autoFirstEmail?: boolean;
   autoFirstSms?: boolean;
+  autoAck?: boolean;
+  autoAssist?: boolean;
+  ackText?: string;
   dailyCap: number;
   perContactCap: number;
   updatedAt: string | null;
@@ -59,6 +62,9 @@ interface AutopilotItem {
   leadSource?: string;
   callId?: string;
   callAt?: string;
+  ackSentAt?: string;
+  ackText?: string;
+  ackError?: string;
   sendAfter: string | null;
   scheduledBy?: string;
   autoBlockedReason: string;
@@ -388,6 +394,43 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
             />
             Me avisar por SMS quando precisar da Dany
           </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.autoAck !== false}
+              disabled={busy === 'settings'}
+              onChange={(e) => saveSettings({ autoAck: e.target.checked })}
+            />
+            Cliente escreveu e a resposta precisa da Dany: mandar na hora um aviso curto (qualquer horário)
+          </label>
+          {settings.autoAck !== false && (
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="font-medium text-slate-700">Texto do aviso ({'{name}'} = primeiro nome; vazio = texto padrão):</span>
+              <input
+                type="text"
+                defaultValue={settings.ackText || ''}
+                maxLength={300}
+                placeholder="Hi{name}, got your message! Dany will get back to you shortly."
+                disabled={busy === 'settings'}
+                onBlur={(e) => {
+                  if ((e.target.value || '') !== (settings.ackText || '')) saveSettings({ ackText: e.target.value });
+                }}
+                className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              />
+              <span className="text-xs text-slate-500">Padrão fora do horário: “…will get back to you first thing in the morning.” Máx. 1 aviso a cada 2 h por cliente.</span>
+            </label>
+          )}
+          {settings.smsMode === 'auto_delay' && (
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.autoAssist !== false}
+                disabled={busy === 'settings'}
+                onChange={(e) => saveSettings({ autoAssist: e.target.checked })}
+              />
+              Preço, marcar horário e “não agora”: a resposta pronta da IA também sai sozinha
+            </label>
+          )}
           <label className="inline-flex items-center gap-2">
             <span className="font-medium text-slate-700">Espera antes de enviar:</span>
             <select
@@ -433,7 +476,7 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                 </option>
               ))}
             </select>
-            <span className="text-xs text-slate-500">(seguimento, promoção e ligação; lei de CT: 9h às 20h no máximo. Resposta a quem escreveu sai a qualquer hora.)</span>
+            <span className="text-xs text-slate-500">(seguimento, promoção e ligação; lei de CT: 9h às 20h no máximo. Resposta a quem escreveu sai a qualquer hora, também no domingo.)</span>
           </label>
           <label className="inline-flex items-center gap-2 flex-wrap">
             <span className="font-medium text-slate-700">1ª resposta a quem pediu orçamento no formulário, a partir das:</span>
@@ -444,13 +487,19 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
               onChange={(e) => saveSettings({ firstStartHour: Number(e.target.value) })}
               className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
             >
+              <option value={0}>Na hora (qualquer horário)</option>
               {[7, 8, 9, 10].map((h) => (
                 <option key={h} value={h}>
                   {h}h
                 </option>
               ))}
             </select>
-            {(settings.firstStartHour ?? 9) < 9 && (
+            {(settings.firstStartHour ?? 9) === 0 && (
+              <span className="text-xs text-amber-700">
+                Decisão do dono: a resposta ao pedido sai até de madrugada. A lei de CT exclui resposta a pedido da cliente, mas mensagem de noite pode gerar reclamação; sem a caixinha de consentimento no formulário o risco é maior.
+              </span>
+            )}
+            {(settings.firstStartHour ?? 9) > 0 && (settings.firstStartHour ?? 9) < 9 && (
               <span className="text-xs text-amber-700">
                 Antes das 9h é decisão do dono: a regra de CT é 9h e o mínimo federal é 8h. Vale só para a 1ª resposta ao pedido; seguimentos continuam a partir das 9h.
               </span>
@@ -734,6 +783,12 @@ export const AutopilotCard: React.FC<AutopilotCardProps> = ({ enabled, onOpenSms
                   )}
                 </>
               )}
+              {item.ackSentAt && item.ackSentAt !== 'sending' && (
+                <p className="text-xs font-semibold text-emerald-800">
+                  Aviso enviado na hora ({timeLabel(item.ackSentAt)}): “{item.ackText}”
+                </p>
+              )}
+              {item.ackError && <p className="text-xs text-red-600">Aviso na hora não saiu: {item.ackError}</p>}
               {item.error && <p className="text-xs text-red-600">{item.error}</p>}
               {item.kind === 'first' && item.email && (
                 <p className="text-xs text-slate-600">

@@ -185,3 +185,15 @@ test('Janela da 1ª resposta: 7h no mínimo, seguimento nunca antes das 9h', asy
   assert.equal(windowForKind('followup', { firstStartHour: 7 }).startHour, 9);
   assert.equal(windowForKind('first', { firstStartHour: 8, windowEndHour: 20 }).endHour, 20);
 });
+
+test('aviso na hora: texto com primeiro nome, dentro e fora do horário, e texto das Configurações', async () => {
+  const { buildAckText, firstMessageWindow, isWithinSendingWindow } = await import('./autopilotRules.ts');
+  assert.equal(buildAckText('', 'MARLENE silva', true), 'Hi Marlene, got your message! Dany will get back to you shortly.');
+  assert.equal(buildAckText('', '', false), 'Hi, got your message! Dany will get back to you first thing in the morning.');
+  assert.equal(buildAckText('', 'Lead 06489', false), 'Hi, got your message! Dany will get back to you first thing in the morning.');
+  assert.equal(buildAckText('Hello {name}! Dany here soon.', 'ann', false), 'Hello Ann! Dany here soon.');
+  // 1ª resposta ao formulário "na hora": qualquer horário, até domingo de madrugada.
+  const w = firstMessageWindow({ firstStartHour: 0 });
+  assert.equal(isWithinSendingWindow(new Date('2026-12-14T07:00:00Z'), w), true); // dom 2h CT
+  assert.equal(isWithinSendingWindow(new Date('2026-12-14T07:00:00Z'), firstMessageWindow({ firstStartHour: 7 })), false);
+});

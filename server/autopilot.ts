@@ -19,6 +19,9 @@ import {
   clientWroteRecently,
   smsFailedWithoutReply,
   sendBlockReason,
+  buildAckText,
+  ackNotWanted,
+  ACK_MIN_GAP_MS,
   type AutoDecision,
   type AutoThread,
 } from './autopilotRules.ts';
@@ -85,6 +88,7 @@ export interface TickResult {
   autoBlocked: number;
   errors: number;
   emailsSent?: number;
+  acksSent?: number;
 }
 
 function newId(phone: string, sid: string): string {
@@ -114,8 +118,11 @@ function ownerAlertText(item: AutopilotItem): string {
       ? 'PEDIU LIGAÇÃO'
       : item.kind === 'failed'
       ? 'SMS NÃO CHEGOU'
+      : item.status === 'draft'
+      ? 'CLIENTE ESCREVEU, RESPOSTA PRONTA'
       : 'PRECISA DE VOCÊ';
-  return `Dany Clean Pro: ${what}. ${who}: ${item.reasons[0] || ''}. Abra a calculadora > Atendimento.`.slice(0, 300);
+  const ack = item.ackSentAt ? ' Ela já recebeu um aviso de que você responde logo.' : '';
+  return `Dany Clean Pro: ${what}. ${who}: ${item.reasons[0] || ''}.${ack} Abra a calculadora > Atendimento.`.slice(0, 300);
 }
 
 let running: Promise<TickResult> | null = null;
@@ -164,6 +171,8 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
   const newItems: AutopilotItem[] = [];
   const handledUpdates: Record<string, string> = {};
   const stops: string[] = [];
+  /** Itens que nasceram de mensagem DELA (podem ganhar o aviso na hora). */
+  const inboundIds = new Set<string>();
   let draftsBudget = MAX_DRAFTS_PER_TICK;
 
   for (const thread of threads) {
@@ -202,6 +211,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       createdAt: nowIso,
       updatedAt: nowIso,
     };
+    if (decision.kind === 'reply' || decision.kind === 'handoff' || decision.kind === 'call_request') inboundIds.add(base.id);
     try {
       base.leadName = (thread.name || (await deps.leadNameFor(thread.phone))).slice(0, 80);
     } catch {
@@ -243,7 +253,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       }
       const autoAllowed =
         settings.smsMode === 'auto_delay' &&
-        !decision.assist &&
+        (!decision.assist || settings.autoAssist) &&
         (decision.kind === 'reply' || settings.autoFollowUps);
       newItems.push({
         ...base,
@@ -268,6 +278,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
 
   // Grava decisões (de uma vez, sem duplicar se outra rodada já tratou).
   const alerts: AutopilotItem[] = [];
+  const stored: AutopilotItem[] = [];
   await deps.store.update(day, (s) => {
     for (const phone of stops) {
       s.stopped[phone] = s.stopped[phone] || now.toISOString();
@@ -286,6 +297,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
         open.updatedAt = now.toISOString();
       }
       s.items[item.id] = item;
+      stored.push(item);
       if (item.status === 'draft') s.stats.drafted += 1;
       if (item.status === 'needs_dany') {
         s.stats.handoffs += 1;
@@ -295,6 +307,66 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
     }
     for (const [phone, sid] of Object.entries(handledUpdates)) s.handled[phone] = sid;
   });
+
+  // ---------- 1a) aviso na hora: ela escreveu e a resposta não sai sozinha agora ----------
+  // (qualquer horário: é resposta a quem escreveu, não mensagem que nós começamos)
+  if (settings.autoAck) {
+    const fresh = await deps.store.read(day);
+    const inHours = isWithinSendingWindow(now, windowFromSettings(settings));
+    let sentTotal = fresh.stats.autoSent;
+    for (const item of stored) {
+      if (!inboundIds.has(item.id)) continue;
+      const autoSoon = item.status === 'draft' && Boolean(item.sendAfter);
+      if (autoSoon) continue; // a resposta de verdade sai sozinha em poucos minutos
+      if (item.status !== 'draft' && item.status !== 'needs_dany') continue;
+      if (ackNotWanted(item.reasons)) continue;
+      const thread = byPhone.get(item.phone);
+      if (!thread || thread.optedOut || fresh.stopped[item.phone] || isTakenOver(fresh, item.phone, now)) continue;
+      const lastAck = fresh.lastAck[item.phone];
+      if (lastAck && now.getTime() - Date.parse(lastAck) < ACK_MIN_GAP_MS) continue;
+      if (sentTotal >= settings.dailyCap) break;
+      const text = buildAckText(settings.ackText, item.leadName, inHours);
+      const { result: claimed } = await deps.store.update(day, (s) => {
+        const it = s.items[item.id];
+        if (!it || it.ackSentAt) return false;
+        const prev = s.lastAck[item.phone];
+        if (prev && now.getTime() - Date.parse(prev) < ACK_MIN_GAP_MS) return false;
+        it.ackSentAt = 'sending';
+        s.lastAck[item.phone] = now.toISOString();
+        return true;
+      });
+      if (!claimed) continue;
+      try {
+        await deps.sendSms(item.phone, text);
+        sentTotal += 1;
+        result.acksSent = (result.acksSent || 0) + 1;
+        await deps.store.update(day, (s) => {
+          const it = s.items[item.id];
+          if (it) {
+            it.ackSentAt = new Date().toISOString();
+            it.ackText = text;
+            it.updatedAt = new Date().toISOString();
+          }
+          // Conta no teto do dia, mas não no limite por cliente (para a resposta da Dany sair).
+          s.stats.autoSent += 1;
+          // Limpa avisos velhos (o documento não cresce).
+          for (const [p, at] of Object.entries(s.lastAck)) if (now.getTime() - Date.parse(at) > 24 * 60 * 60_000) delete s.lastAck[p];
+        });
+        const already = alerts.find((a) => a.id === item.id);
+        if (already) already.ackSentAt = 'ok';
+        else alerts.push({ ...item, ackSentAt: 'ok' });
+      } catch (err) {
+        result.errors += 1;
+        await deps.store.update(day, (s) => {
+          const it = s.items[item.id];
+          if (it && it.ackSentAt === 'sending') {
+            delete it.ackSentAt;
+            it.ackError = err instanceof Error ? err.message.slice(0, 200) : 'o aviso não saiu';
+          }
+        });
+      }
+    }
+  }
 
   if (settings.ownerAlerts) {
     for (const item of alerts.slice(0, 3)) {
@@ -586,7 +658,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       }
     }
     s.lastTickAt = now.toISOString();
-    s.lastTickSummary = `${result.drafts} rascunho(s), ${result.handoffs} para a Dany, ${result.autoSent} enviado(s) sozinho(s)${result.emailsSent ? `, ${result.emailsSent} e-mail(s) por SMS que não chegou` : ''}`;
+    s.lastTickSummary = `${result.drafts} rascunho(s), ${result.handoffs} para a Dany, ${result.autoSent} enviado(s) sozinho(s)${result.acksSent ? `, ${result.acksSent} aviso(s) na hora` : ''}${result.emailsSent ? `, ${result.emailsSent} e-mail(s) por SMS que não chegou` : ''}`;
   });
 
   return result;
