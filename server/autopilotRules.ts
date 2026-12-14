@@ -396,6 +396,13 @@ function normalizeForCompare(text: string): string {
   return (text || '').toLowerCase().replace(/[^a-z0-9$]+/g, ' ').trim();
 }
 
+/**
+ * Resposta a quem acabou de escrever: a conversa segue sozinha. O limite por cliente
+ * (padrão 2) vale para mensagens que NÓS começamos; resposta tem teto próprio, maior,
+ * só para não virar laço com outro robô.
+ */
+export const REPLY_CAP_PER_CONTACT = 12;
+
 /** Motivo para NÃO enviar agora (vazio = pode enviar). */
 export function sendBlockReason(input: SendGuardInput): string {
   if (input.paused) return 'Atendimento automático pausado.';
@@ -404,7 +411,8 @@ export function sendBlockReason(input: SendGuardInput): string {
   if (input.threadChanged) return 'A conversa mudou depois do rascunho.';
   if (!input.replyToRecentClient && !isWithinSendingWindow(input.now, input.window)) return `Fora do horário (${describeWindow(input.window || DEFAULT_WINDOW)}).`;
   if (input.sentTodayTotal >= input.dailyCap) return `Limite do dia atingido (${input.dailyCap}).`;
-  if (input.sentTodayToContact >= input.perContactCap) return `Já foram ${input.perContactCap} mensagens automáticas hoje para ela.`;
+  const contactCap = input.replyToRecentClient ? Math.max(input.perContactCap, REPLY_CAP_PER_CONTACT) : input.perContactCap;
+  if (input.sentTodayToContact >= contactCap) return `Já foram ${contactCap} mensagens automáticas hoje para ela.`;
   const text = normalizeForCompare(input.text);
   if (!text) return 'Mensagem vazia.';
   if (input.previousOutbound.some((m) => normalizeForCompare(m) === text)) return 'Mensagem igual a uma já enviada.';
