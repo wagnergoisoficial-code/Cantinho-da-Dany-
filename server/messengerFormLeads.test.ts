@@ -1,7 +1,7 @@
 // Rodar: node --test server/messengerFormLeads.test.ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { messengerFormLeads, parseFormPairs, extractUsPhone, looksLikeMessengerForm } from './messengerFormLeads.ts';
+import { messengerFormLeads, parseFormPairs, extractUsPhone, looksLikeMessengerForm, phoneFromMessengerThread } from './messengerFormLeads.ts';
 
 const DEBBIE =
   'Hello! I filled out your form and would like to know more about your business. Full name: Debbie Carlson When would you like your first cleaning?: This week How often would you like cleaning?: Monthly How many bathrooms?: 1 Post code: 06786 Phone number: (203) 527-2817 How many bedrooms?: 1 Email: debcarlson0810@gmail.com i have a combined kitchen/living room with wood floors.';
@@ -57,4 +57,14 @@ test('telefone: formatos e números inválidos', () => {
   assert.equal(extractUsPhone('+1 (203) 527 2817'), '+12035272817');
   assert.equal(extractUsPhone('0000000000'), '');
   assert.equal(extractUsPhone('call me'), '');
+});
+
+test('telefone da conversa do Messenger: formulário primeiro, depois "my number is"', () => {
+  const form = { id: 'm1', at: '2026-12-14T18:00:00Z', direction: 'in' as const, text: DEBBIE };
+  const later = { id: 'm2', at: '2026-12-14T18:05:00Z', direction: 'in' as const, text: 'Can you come Friday?' };
+  assert.equal(phoneFromMessengerThread([form, later]), '+12035272817');
+  const typed = { id: 'm3', at: '2026-12-14T18:06:00Z', direction: 'in' as const, text: 'my number is 860-555-0142' };
+  assert.equal(phoneFromMessengerThread([typed]), '+18605550142');
+  const ours = { id: 'm4', at: '2026-12-14T18:07:00Z', direction: 'out' as const, text: 'Call us at (475) 341-3699' };
+  assert.equal(phoneFromMessengerThread([ours, later]), '');
 });

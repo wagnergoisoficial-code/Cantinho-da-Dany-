@@ -64,7 +64,7 @@ import { createPromotionsStore } from './server/promotionsStore.ts';
 import { runAutopilotTick, type AutopilotDeps, type DraftResult } from './server/autopilot.ts';
 import { applyFirstOffers, sanitizeFirstOffers, withOptOutNotice } from './server/autopilotFirst.ts';
 import { prepareServerFirstMessages, SERVER_FIRST_MAX_AGE_MS } from './server/firstQuoteServer.ts';
-import { messengerFormLeads } from './server/messengerFormLeads.ts';
+import { phoneFromMessengerThread, messengerFormLeads } from './server/messengerFormLeads.ts';
 import { buildServerFirstOffers, upgradeServerConfig } from './server/generated/firstQuote.js';
 import { buildEmailFromSms, emailFooterProblem, FIRST_EMAIL_SUBJECT } from './server/emailRules.ts';
 import { getVapiStatus, placeVapiCall, removeVapiKey, saveVapiKey } from './server/vapiCaller.ts';
@@ -3412,8 +3412,27 @@ async function sendAutopilotMessage(to: string, text: string): Promise<{ sid: st
     return { sid: sent.messageId || `fb-${Date.now()}` };
   } catch (err) {
     clearMessengerCache();
-    throw new Error(describeMessengerError(err).message);
+    const messengerError = describeMessengerError(err).message;
+    // A Meta ainda não deixa o app responder no Messenger: se a cliente deu o telefone
+    // na conversa (formulário), a resposta vai por SMS na hora.
+    const phone = await phoneForMessengerPsid(psid).catch(() => '');
+    if (!phone) throw new Error(messengerError);
+    const sent = await sendAutopilotSms(phone, body);
+    console.log(`Messenger sem envio (${messengerError.slice(0, 80)}): resposta foi por SMS para o final ${phone.slice(-4)}.`);
+    return { sid: sent.sid };
   }
+}
+
+/** Telefone que a cliente deu na conversa do Messenger (nunca de dono, a não ser no modo teste). */
+async function phoneForMessengerPsid(psid: string): Promise<string> {
+  const { threads } = await loadMessengerThreads(false);
+  const thread = threads.find((t) => t.psid === psid);
+  if (!thread) return '';
+  const phone = phoneFromMessengerThread(thread.messages);
+  if (!phone || isTestPhone(phone)) return '';
+  const settings = (await autopilotStore.read(autopilotDay(new Date()))).settings;
+  if (ownerPhonesExceptTest(settings).has(phone)) return '';
+  return phone;
 }
 
 function buildAutopilotDeps(): AutopilotDeps {
@@ -4124,7 +4143,9 @@ async function registerLeadArrivals(leads: FacebookLeadDto[]) {
  * sem precisar do botão "Respondido". Não grava telefone nem e-mail.
  */
 async function noteOutboundContact(signal: ContactSignal): Promise<void> {
-  const leads = await loadRecentLeadsForResponses();
+  // Lead do formulário pelo Messenger também: sem isso, o SMS automático não contava como
+  // resposta e a Dany recebia "Lead sem resposta há 3 minutos" de quem já foi respondido.
+  const leads = [...(await loadRecentLeadsForResponses()), ...(await loadMessengerFormLeads())];
   const map = await leadResponseStore.load();
   const patch = respondedFromSignals(leads, [signal], map, Date.now());
   if (Object.keys(patch).length > 0) {
