@@ -118,6 +118,10 @@ test('travas de envio', () => {
   assert.match(sendBlockReason({ ...ok, paused: true }), /pausado/);
   assert.match(sendBlockReason({ ...ok, now: new Date('2026-12-10T02:00:00Z') }), /horário/);
   assert.match(sendBlockReason({ ...ok, sentTodayToContact: 2 }), /hoje/);
+  // Cliente escreveu: a conversa continua sozinha (teto próprio de 12 por dia).
+  assert.equal(sendBlockReason({ ...ok, sentTodayToContact: 2, replyToRecentClient: true }), '');
+  assert.equal(sendBlockReason({ ...ok, sentTodayToContact: 11, replyToRecentClient: true }), '');
+  assert.match(sendBlockReason({ ...ok, sentTodayToContact: 12, replyToRecentClient: true }), /12 mensagens/);
   assert.match(sendBlockReason({ ...ok, sentTodayTotal: 150 }), /Limite/);
   assert.match(sendBlockReason({ ...ok, text: 'Hi Ann, your first cleaning is $180!' }), /igual/);
   assert.match(sendBlockReason({ ...ok, optedOut: true }), /STOP/);
