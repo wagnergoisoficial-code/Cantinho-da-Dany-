@@ -37,6 +37,8 @@ export interface LeadResponseEntry {
   noReplyAt?: string;
   /** 2º aviso não saiu porque já passou da hora (servidor parado, por exemplo). */
   noReplySkipped?: boolean;
+  /** Quando saiu o "aviso da manhã" (lead da noite que amanheceu sem resposta). */
+  morningAt?: string;
   /** Lead de TESTE (botão "Lead de teste"): fora do resumo do dia. */
   test?: boolean;
   /** Nome do anúncio da Meta (ex.: "AN-06.1.1 · C1 Sem julgamento"). Não é dado pessoal. */
@@ -141,6 +143,48 @@ export function buildNoReplyText(name: string, test = false): string {
     .join('\n');
 }
 
+// ---------- aviso da manhã ----------
+// Lead que chega de noite ganha os 2 avisos e depois ninguém mais lembra dele.
+// Na manhã seguinte (7h às 12h em CT), se ainda está sem resposta, sai 1 SMS
+// para a Dany e o Wagner com o nome, 1 vez por lead.
+
+export const MORNING_START_HOUR = 7;
+export const MORNING_END_HOUR = 12;
+/** Lead mais velho que isso não entra no aviso da manhã. */
+export const MORNING_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/** Hora (0-23) no horário de Connecticut. */
+export function businessHour(ms: number): number {
+  const h = new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TIME_ZONE, hour: 'numeric', hourCycle: 'h23' }).format(new Date(ms));
+  return Number(h) % 24;
+}
+
+/** Leads que amanheceram sem resposta (chegaram antes das 7h de hoje, até 24 h atrás). */
+export function selectMorningDue(map: LeadResponseMap, nowMs: number): string[] {
+  const hour = businessHour(nowMs);
+  if (hour < MORNING_START_HOUR || hour >= MORNING_END_HOUR) return [];
+  const today = businessDayKey(nowMs);
+  const due: string[] = [];
+  for (const [id, entry] of Object.entries(map)) {
+    if (entry.respondedAt || entry.morningAt || entry.test) continue;
+    const arrived = Date.parse(entry.arrivedAt);
+    if (!Number.isFinite(arrived) || nowMs - arrived > MORNING_MAX_AGE_MS || arrived > nowMs) continue;
+    const beforeMorning = businessDayKey(arrived) < today || businessHour(arrived) < MORNING_START_HOUR;
+    if (beforeMorning) due.push(id);
+  }
+  return due;
+}
+
+export function buildMorningText(names: string[]): string {
+  const clean = names.map((n) => (n || '').replace(/\s+/g, ' ').trim().slice(0, 40)).filter(Boolean);
+  const total = names.length;
+  const who = clean.length > 0 ? clean.slice(0, 5).join(', ') : '';
+  return [
+    `Dany Clean Pro: Bom dia! ${total === 1 ? 'Lead da noite AINDA sem resposta' : `${total} leads da noite AINDA sem resposta`}${who ? `: ${who}` : ''}.`,
+    'Abra a calculadora, menu Auto, toque em Enviar. Depois toque em "Respondido".',
+  ].join('\n');
+}
+
 export function buildTestArrivalText(): string {
   return 'Dany Clean Pro: TESTE - lead novo (fictício, "Teste Cliente"). Se ninguém tocar em "Respondido" em 3 minutos, chega o 2º aviso.';
 }
@@ -240,6 +284,8 @@ function sanitizeMap(raw: unknown): LeadResponseMap {
     if (respondedAt) entry.respondedAt = respondedAt;
     if (noReplyAt) entry.noReplyAt = noReplyAt;
     if (v.noReplySkipped === true) entry.noReplySkipped = true;
+    const morningAt = validIso(v.morningAt);
+    if (morningAt) entry.morningAt = morningAt;
     if (v.test === true) entry.test = true;
     const adName = cleanAdName(v.adName);
     if (adName) entry.adName = adName;
@@ -382,6 +428,7 @@ export async function runNoReplyCheck(deps: NoReplyDeps): Promise<{ sent: number
     const now = (deps.now || Date.now)();
     const map = await deps.store.load();
     const { due, tooLate } = selectNoReplyDue(map, now);
+    const morningDue = selectMorningDue(map, now);
     const patch: LeadResponseMap = {};
     for (const id of tooLate) patch[id] = { ...map[id], noReplySkipped: true };
     let sent = 0;
@@ -401,6 +448,24 @@ export async function runNoReplyCheck(deps: NoReplyDeps): Promise<{ sent: number
       }
       // Sem números ou Twilio fora: marca mesmo assim para não ficar tentando (o app aberto também avisa).
       if (ok > 0 || deps.phones.length === 0) patch[id] = { ...map[id], noReplyAt: new Date(now).toISOString() };
+    }
+    if (morningDue.length > 0) {
+      const body = buildMorningText(morningDue.map((id) => deps.nameFor(id)));
+      let ok = 0;
+      for (const phone of deps.phones) {
+        try {
+          await deps.sendSms(phone, body);
+          ok++;
+          sent++;
+        } catch (err) {
+          failed++;
+          console.error(`Aviso da manhã: falha para ***${phone.slice(-4)}:`, err instanceof Error ? err.message : err);
+        }
+      }
+      if (ok > 0 || deps.phones.length === 0) {
+        for (const id of morningDue) patch[id] = { ...map[id], ...patch[id], morningAt: new Date(now).toISOString() };
+      }
+      console.log(`Aviso da manhã: ${morningDue.length} lead(s) da noite sem resposta, ${ok} SMS.`);
     }
     await deps.store.merge(patch);
     if (due.length > 0) console.log(`2º aviso (sem resposta em 3 min): ${due.length} leads, ${sent} SMS, ${failed} falhas.`);

@@ -3847,7 +3847,9 @@ app.post('/api/autopilot/new-leads', requireApiAuth, async (req, res) => {
 let quoteConfigCache: { at: number; config: unknown | null; updatedAt: string | null } | null = null;
 
 async function loadQuoteConfig(): Promise<{ config: unknown | null; updatedAt: string | null }> {
-  if (quoteConfigCache && Date.now() - quoteConfigCache.at < 60_000) return quoteConfigCache;
+  // 10 min: o documento é grande e o banco grátis tem cota diária de leitura.
+  // Quando o app manda Configurações novas, o cache já é trocado na hora.
+  if (quoteConfigCache && Date.now() - quoteConfigCache.at < 10 * 60_000) return quoteConfigCache;
   const db = getServerFirestore();
   let config: unknown | null = quoteConfigCache?.config ?? null;
   let updatedAt: string | null = quoteConfigCache?.updatedAt ?? null;
@@ -3872,6 +3874,12 @@ app.post('/api/autopilot/quote-config', requireApiAuth, async (req: Authenticate
   if (!config) return res.status(400).json({ error: 'Configurações inválidas.' });
   const json = JSON.stringify(config);
   if (json.length > 400_000) return res.status(413).json({ error: 'Configurações grandes demais.' });
+  // O app manda a cópia toda vez que abre: igual à guardada = não grava de novo
+  // (o documento é grande e o banco grátis tem cota diária de gravação).
+  const stored = await loadQuoteConfig().catch(() => ({ config: null, updatedAt: null }));
+  if (stored.config && stored.updatedAt && JSON.stringify(stored.config) === json) {
+    return res.json({ ok: true, updatedAt: stored.updatedAt, unchanged: true });
+  }
   const updatedAt = new Date().toISOString();
   const db = getServerFirestore();
   try {

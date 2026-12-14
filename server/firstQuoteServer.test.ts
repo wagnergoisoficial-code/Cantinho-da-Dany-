@@ -92,13 +92,14 @@ test('sem Configurações no servidor: não inventa nada', () => {
 test('só lead recente, sem resposta, que não é teste', () => {
   const leads = [
     lead({ id: 'ok' }),
-    lead({ id: 'velho', createdAt: '2026-12-10T03:00:00Z' }),
+    lead({ id: 'velho', createdAt: '2026-12-09T15:00:00Z' }), // 17 h antes
+    lead({ id: 'da-noite', createdAt: '2026-12-09T20:00:00Z' }), // 12 h antes: ainda ganha
     lead({ id: 'respondido' }),
     lead({ id: 'teste-1' }),
     lead({ id: 'sem-contato', phone: '', email: '' }),
   ];
   const fresh = pickFreshLeads(leads, new Set(['respondido']), NOW, (l) => l.id.startsWith('teste-'));
-  assert.deepEqual(fresh.map((l) => l.id), ['ok']);
+  assert.deepEqual(fresh.map((l) => l.id), ['ok', 'da-noite']);
 });
 
 test('cria o item e avisa a Dany só quando foi sem preço', async () => {

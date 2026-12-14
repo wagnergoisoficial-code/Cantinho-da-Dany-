@@ -4,6 +4,8 @@ import {
   buildDaySummary,
   businessDayKey,
   buildNoReplyText,
+  buildMorningText,
+  selectMorningDue,
   createMemoryResponseStore,
   registerArrivals,
   resetNoReplyState,
@@ -99,4 +101,50 @@ test('dia conta no horário de Connecticut', () => {
 
 test('texto do 2º aviso', () => {
   assert.match(buildNoReplyText('', true), /^Dany Clean Pro: TESTE - Lead sem resposta há 3 minutos\./);
+});
+
+// Lead de domingo 21h17 (CT) = 02:17 UTC de segunda.
+const NIGHT = Date.parse('2026-12-14T02:17:00Z');
+const at = (h: string) => Date.parse(`2026-12-14T${h}:00Z`);
+
+test('aviso da manhã: lead da noite sem resposta, só das 7h às 12h', () => {
+  const map: LeadResponseMap = {
+    marlene: { arrivedAt: iso(NIGHT), firstSeenAt: iso(NIGHT), alertedAt: iso(NIGHT), noReplyAt: iso(NIGHT + 3 * MIN) },
+    respondida: { arrivedAt: iso(NIGHT), firstSeenAt: iso(NIGHT), respondedAt: iso(NIGHT + MIN) },
+    teste: { arrivedAt: iso(NIGHT), firstSeenAt: iso(NIGHT), test: true },
+    jaAvisada: { arrivedAt: iso(NIGHT), firstSeenAt: iso(NIGHT), morningAt: iso(at('12:00')) },
+    velha: { arrivedAt: iso(NIGHT - 30 * 60 * MIN), firstSeenAt: iso(NIGHT - 30 * 60 * MIN) },
+    deManha: { arrivedAt: iso(at('13:00')), firstSeenAt: iso(at('13:00')) }, // 8h CT
+  };
+  assert.deepEqual(selectMorningDue(map, at('11:59')), []); // 6h59 CT
+  assert.deepEqual(selectMorningDue(map, at('12:01')), ['marlene']); // 7h01 CT
+  assert.deepEqual(selectMorningDue(map, at('14:00')), ['marlene']); // 9h CT: deManha chegou depois das 7h
+  assert.deepEqual(selectMorningDue(map, at('17:00')), []); // 12h CT
+});
+
+test('aviso da manhã sai 1 vez só, com o nome', async () => {
+  resetNoReplyState();
+  const store = createMemoryResponseStore();
+  await store.merge({ marlene: { arrivedAt: iso(NIGHT), firstSeenAt: iso(NIGHT), alertedAt: iso(NIGHT), noReplyAt: iso(NIGHT + 3 * MIN) } });
+  const sent: string[] = [];
+  const deps = {
+    store,
+    phones: ['+12035550101', '+14755550102'],
+    sendSms: async (_to: string, body: string) => {
+      sent.push(body);
+    },
+    nameFor: () => 'Marlene Souza',
+    now: () => at('12:05'),
+  };
+  await runNoReplyCheck(deps);
+  await runNoReplyCheck(deps);
+  assert.equal(sent.length, 2); // 1 SMS para cada número, 1 vez
+  assert.match(sent[0], /Bom dia/);
+  assert.match(sent[0], /Marlene Souza/);
+  assert.ok((await store.load()).marlene.morningAt);
+});
+
+test('texto do aviso da manhã com vários leads', () => {
+  assert.match(buildMorningText(['Ana', 'Bia']), /2 leads da noite AINDA sem resposta: Ana, Bia/);
+  assert.match(buildMorningText(['']), /^Dany Clean Pro: Bom dia! Lead da noite AINDA sem resposta\./);
 });
