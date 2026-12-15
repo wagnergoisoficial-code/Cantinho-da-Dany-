@@ -88,6 +88,7 @@ import {
   type AutoDecision,
   type AutoThread,
 } from './server/autopilotRules.ts';
+import { analyzeScheduling, applySchedulingGuard, removeRepeatedQuestions, schedulingPromptBlock, type SchedulingContext } from './server/schedulingGuard.ts';
 import {
   createAutopilotStore,
   sanitizeSettings as sanitizeAutopilotSettings,
@@ -994,7 +995,9 @@ function enforceCalendarVerificationGuard(
   isPortuguese: boolean,
   calendarVerified: boolean,
   verifiedSlots: string[],
-  isNonClientClosure: boolean
+  isNonClientClosure: boolean,
+  /** true = a cliente já escolheu dia/hora ou já perguntamos: não colar a pergunta de dia e hora. */
+  noClosing = false
 ): string {
   let text = sanitizeSmsMessageText(rawText, isPortuguese).replace(
     /\bwe\s+have\s+openings?\b/gi,
@@ -1005,6 +1008,7 @@ function enforceCalendarVerificationGuard(
 
   if (!calendarVerified) {
     const stripped = stripUnverifiedAvailabilitySentences(text, isPortuguese);
+    if (noClosing) return stripped ? enforceSingleQuestionAndWordLimit(stripped, isPortuguese) : '';
     const closing = buildPreferenceConfirmationClosing(isPortuguese);
     if (!stripped) {
       return closing;
@@ -1020,6 +1024,7 @@ function enforceCalendarVerificationGuard(
   }
 
   // Agenda verificada com slots data+hora confirmados
+  if (noClosing) return enforceSingleQuestionAndWordLimit(text, isPortuguese);
   if (!isPortuguese) {
     text = text
       .replace(
@@ -1469,6 +1474,16 @@ async function copilotReplyHandler(req: Request, res: Response) {
       }
     });
 
+    // Trava de agenda (caso Debbie): o que ela já escolheu, irritação, quantas vezes já perguntamos.
+    const schedOutbound = prevMsgs.length > 0
+      ? prevMsgs
+      : chronologicalHistory.map((t) => (t.sentReplyEn || '').trim()).filter(Boolean);
+    const sched: SchedulingContext = analyzeScheduling(
+      [...chronologicalHistory.map((t) => t.clientMessageEn || ''), clientMessage],
+      schedOutbound
+    );
+    const noScheduleClosing = Boolean(sched.choiceLabel) || sched.timesAsked >= 1;
+
     const copilotPromo = unknownContact ? null : await promotionForBody(body);
     const copilotGiftRule = unknownContact
       ? 'PROMOÇÃO: NÃO vale aqui (contato sem orçamento). PROIBIDO oferecer brinde, desconto ou promoção.'
@@ -1525,7 +1540,11 @@ async function copilotReplyHandler(req: Request, res: Response) {
       ? `- Horários livres VERIFICADOS no Google Calendar conectado (use EXATAMENTE estes no fechamento): ${verifiedSlotsLabelEn}`
       : `- Agenda / horários: Google Calendar NÃO verificou vaga com data e hora livres (dias sugeridos apenas como referência: ${dateOption1} ou ${dateOption2}). PROIBIDO afirmar vaga ou horário disponível; pergunte a preferência de dia e horário e diga que vai confirmar a disponibilidade.`;
 
-    const closingInstruction = calendarVerified
+    const closingInstruction = sched.choiceLabel && sched.active
+      ? `c) A cliente JÁ escolheu ${sched.choiceLabel}: confirme isso direto ("I have you down for ...") e diga que a Dany manda a confirmação em seguida. PROIBIDO perguntar dia ou horário. Sem pergunta no final.`
+      : noScheduleClosing
+      ? 'c) Já perguntamos dia e horário antes: NÃO repita essa pergunta. Termine de forma natural, sem perguntar de novo o que já foi perguntado.'
+      : calendarVerified
       ? `c) Finalize SEMPRE com os horários verificados (${verifiedSlotsLabelEn}) em "I have an opening on ..." e exatamente a pergunta "Which works better for you?".`
       : 'c) Finalize SEMPRE perguntando a preferência de dia e horário da cliente e dizendo que você vai confirmar a disponibilidade (ex.: "What day and time do you prefer so I can confirm availability?"). PROIBIDO afirmar vaga ou horário disponível.';
 
@@ -1560,6 +1579,7 @@ async function copilotReplyHandler(req: Request, res: Response) {
       `- Etapa atual: ${body.stage || 'Orçamento enviado'} (preço exato já enviado?: ${body.priceAlreadySent ? 'SIM' : 'NÃO'})`,
       pricingCtx.priceSummaryText,
       scheduleDataLine,
+      ...schedulingPromptBlock(sched),
       '',
       concessionRule,
       copilotGiftRule,
@@ -1739,7 +1759,8 @@ async function copilotReplyHandler(req: Request, res: Response) {
           false,
           calendarVerified,
           verifiedSlotsEn,
-          isNonClientClosure
+          isNonClientClosure,
+          noScheduleClosing
         );
     let finalReplyPt = needsDaniConfirmation
       ? ''
@@ -1748,7 +1769,8 @@ async function copilotReplyHandler(req: Request, res: Response) {
           true,
           calendarVerified,
           verifiedSlotsPt,
-          isNonClientClosure
+          isNonClientClosure,
+          noScheduleClosing
         );
 
     if (
@@ -1763,6 +1785,24 @@ async function copilotReplyHandler(req: Request, res: Response) {
         'A resposta envolve garantia ou retorno sem custo, que não faz parte das políticas aprovadas. Confirme diretamente com a Dany.';
       finalReplyEn = '';
       finalReplyPt = '';
+    }
+
+    // Última trava: nunca repetir pergunta; dia e hora escolhidos = confirma direto; irritada = Dany.
+    let urgentDanyPt = '';
+    if (!isNonClientClosure) {
+      const guard = applySchedulingGuard(finalReplyEn, finalReplyPt, sched, schedOutbound, firstName);
+      urgentDanyPt = guard.urgentPt;
+      if (guard.needsDany && !needsDaniConfirmation) {
+        needsDaniConfirmation = true;
+        confirmWithDaniReasonPt = guard.danyReasonPt;
+        finalReplyEn = '';
+        finalReplyPt = '';
+      } else if (!needsDaniConfirmation) {
+        finalReplyEn = guard.en;
+        finalReplyPt = guard.pt;
+      } else if (sched.frustrated) {
+        confirmWithDaniReasonPt = `${confirmWithDaniReasonPt} (cliente irritada: "${sched.frustrationQuote}")`.trim();
+      }
     }
 
     const safeStrategyPt = stripUnapprovedReturnPromises(
@@ -1784,6 +1824,9 @@ async function copilotReplyHandler(req: Request, res: Response) {
       nextMoveHintPt: safeNextMoveHintPt,
       replyEnglish: humanizeClientText(finalReplyEn, false),
       replyPortuguese: humanizeClientText(finalReplyPt, true),
+      // A resposta sai, mas a Dany precisa fechar a agenda agora (aviso urgente).
+      urgentDanyPt,
+      scheduleChoice: sched.choiceLabel,
     });
   } catch (err) {
     console.error('Erro no Copiloto:', err);
@@ -3253,7 +3296,9 @@ async function autopilotDraftReply(thread: AutoThread, decision: AutoDecision): 
   const replyPt = typeof payload.replyPortuguese === 'string' ? payload.replyPortuguese.trim() : '';
   const needsDany = Boolean(payload.needsDaniConfirmation);
   const blocked = replyEn ? blockingSendIssue(replyEn) : '';
+  const urgentPt = typeof payload.urgentDanyPt === 'string' ? payload.urgentDanyPt : '';
   return {
+    urgentPt,
     replyEn: blocked ? '' : replyEn,
     replyPt,
     clientTextPt: typeof payload.clientMessagePt === 'string' ? payload.clientMessagePt : '',
@@ -3284,9 +3329,24 @@ async function autopilotDraftFollowUp(thread: AutoThread, decision: AutoDecision
     verifiedSlotsEn: [],
     verifiedSlotsPt: [],
   };
+  // Caso Debbie: se ela já escolheu dia e hora, seguimento automático não pergunta de novo: vai para a Dany.
+  const sorted = [...thread.messages].sort((a, b) => a.at.localeCompare(b.at));
+  const outbound = sorted.filter((m) => m.direction === 'out' && m.body).map((m) => m.body);
+  const sched = analyzeScheduling(sorted.filter((m) => m.direction === 'in').map((m) => m.body), outbound);
+  if (sched.choiceLabel) {
+    return {
+      replyEn: '',
+      replyPt: '',
+      clientTextPt: '',
+      needsDany: true,
+      danyReason: `ela já escolheu ${sched.choiceLabel}: confirme a agenda com ela (o seguimento automático não pergunta de novo)`,
+    };
+  }
   const { status, payload } = await invokeInternalHandler(negotiationMessageHandler, body);
   if (status !== 200) throw new Error(typeof payload.error === 'string' ? payload.error : `Seguimento respondeu ${status}`);
-  const replyEn = typeof payload.english === 'string' ? payload.english.trim() : '';
+  const rawFollowEn = typeof payload.english === 'string' ? payload.english.trim() : '';
+  // Nunca repetir uma pergunta que já saiu (ex.: "What day and time do you prefer...").
+  const replyEn = rawFollowEn ? removeRepeatedQuestions(rawFollowEn, outbound, false) : '';
   const blocked = replyEn ? blockingSendIssue(replyEn) : 'resposta vazia';
   return {
     replyEn: blocked ? '' : replyEn,

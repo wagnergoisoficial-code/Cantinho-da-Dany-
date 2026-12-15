@@ -529,3 +529,51 @@ test('aviso que falhou no Twilio fica registrado e não trava a rodada', async (
   assert.equal(it.ackSentAt, undefined);
   assert.match(it.ackError || '', /30003/);
 });
+
+test('DEBBIE (2026-12-15): ultimato depois de escolher quinta e sexta 10h = confirma direto, sem pergunta, e avisa a Dany na hora', async () => {
+  const { analyzeScheduling, applySchedulingGuard } = await import('./schedulingGuard.ts');
+  const ASK = 'What day and time do you prefer so I can confirm availability?';
+  const debbie = '+12035550222';
+  const msgs = [
+    out('SD1', `Hi Debbie, your first cleaning is $220. ${ASK}`, '2026-12-15T15:00:00Z'),
+    inn('SD2', 'Thursday at 10', '2026-12-15T15:05:00Z'),
+    out('SD3', `Thanks Debbie! ${ASK}`, '2026-12-15T15:06:00Z'),
+    inn('SD4', 'Friday at 10am would work too', '2026-12-15T15:10:00Z'),
+    out('SD5', `Got it. ${ASK}`, '2026-12-15T15:11:00Z'),
+    inn('SD6', 'Another day doesnt work for me', '2026-12-15T15:15:00Z'),
+    out('SD7', `Thanks for letting me know. ${ASK}`, '2026-12-15T15:16:00Z'),
+    out('SD8', `Sounds good Debbie. ${ASK}`, '2026-12-15T15:20:00Z'),
+    inn('SD9', "If you cant do it those 2 days, Im all set.", '2026-12-15T15:25:00Z'),
+  ];
+  const t = { phone: debbie, optedOut: false, messages: msgs };
+  const { deps, store, sent, alerts, setClock } = setup([t], '2026-12-15T15:26:00Z');
+  // Pior caso: a IA repete a pergunta. O motor passa pela trava de verdade (a mesma do Copiloto).
+  deps.draftReply = async (thread) => {
+    const inbound = thread.messages.filter((m) => m.direction === 'in').map((m) => m.body);
+    const outbound = thread.messages.filter((m) => m.direction === 'out').map((m) => m.body);
+    const ctx = analyzeScheduling(inbound, outbound);
+    const g = applySchedulingGuard(`Thanks Debbie! ${ASK}`, '', ctx, outbound, 'Debbie');
+    return { replyEn: g.en, replyPt: g.pt, clientTextPt: '', needsDany: g.needsDany, danyReason: g.danyReasonPt, urgentPt: g.urgentPt };
+  };
+  await store.update('2026-12-15', (s) => {
+    s.settings.smsMode = 'auto_delay';
+    s.settings.autoSendDelayMinutes = 0;
+    s.settings.ownerAlerts = true;
+    s.settings.autoAssist = true;
+  });
+  await runAutopilotTick(deps);
+  setClock('2026-12-15T15:27:00Z');
+  await runAutopilotTick(deps);
+  const toDebbie = sent.filter((m) => m.to === debbie);
+  assert.equal(toDebbie.length, 1, 'uma resposta só');
+  assert.equal(
+    toDebbie[0].text,
+    'Perfect, Debbie. I have you down for Thursday at 10am, with Friday at 10am as a backup. Dany will text you the confirmation shortly.'
+  );
+  assert.ok(!/\?/.test(toDebbie[0].text), 'sem pergunta');
+  assert.equal(alerts.length, 1, 'Dany avisada na hora');
+  assert.match(alerts[0], /URGENTE, FECHAR AGENDA/);
+  assert.match(alerts[0], /Thursday at 10am or Friday at 10am/);
+  const s = await store.read('2026-12-15');
+  assert.equal(Object.values(s.items)[0].status, 'sent');
+});

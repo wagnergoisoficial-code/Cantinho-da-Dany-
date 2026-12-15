@@ -107,6 +107,8 @@ export interface AutopilotItem {
   scheduledBy?: string;
   callId?: string;
   callAt?: string;
+  /** Aviso urgente para a Dany junto com a resposta (cliente escolheu dia e hora, ou impaciente). */
+  urgent?: string;
   /** Aviso curto que saiu na hora quando ela escreveu (ISO), o texto e erro se não saiu. */
   ackSentAt?: string;
   ackText?: string;
