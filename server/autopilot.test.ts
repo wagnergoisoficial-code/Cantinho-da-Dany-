@@ -552,7 +552,7 @@ test('DEBBIE (2026-12-15): ultimato depois de escolher quinta e sexta 10h = conf
     const inbound = thread.messages.filter((m) => m.direction === 'in').map((m) => m.body);
     const outbound = thread.messages.filter((m) => m.direction === 'out').map((m) => m.body);
     const ctx = analyzeScheduling(inbound, outbound);
-    const g = applySchedulingGuard(`Thanks Debbie! ${ASK}`, '', ctx, outbound, 'Debbie');
+    const g = applySchedulingGuard(`Thanks Debbie! ${ASK}`, '', ctx, outbound, 'Debbie', inbound[inbound.length - 1]);
     return { replyEn: g.en, replyPt: g.pt, clientTextPt: '', needsDany: g.needsDany, danyReason: g.danyReasonPt, urgentPt: g.urgentPt };
   };
   await store.update('2026-12-15', (s) => {
@@ -568,12 +568,21 @@ test('DEBBIE (2026-12-15): ultimato depois de escolher quinta e sexta 10h = conf
   assert.equal(toDebbie.length, 1, 'uma resposta só');
   assert.equal(
     toDebbie[0].text,
-    'Perfect, Debbie. I have you down for Thursday at 10am, with Friday at 10am as a backup. Dany will text you the confirmation shortly.'
+    'Sorry for the back and forth, Debbie. Scheduled Thursday at 10am (Friday at 10am as a backup). Can you send me your address, please?'
   );
-  assert.ok(!/\?/.test(toDebbie[0].text), 'sem pergunta');
+  assert.ok(!/prefer|what day|which day/i.test(toDebbie[0].text), 'sem pergunta de dia/hora');
   assert.equal(alerts.length, 1, 'Dany avisada na hora');
   assert.match(alerts[0], /URGENTE, FECHAR AGENDA/);
   assert.match(alerts[0], /Thursday at 10am or Friday at 10am/);
   const s = await store.read('2026-12-15');
   assert.equal(Object.values(s.items)[0].status, 'sent');
+  // Depois de confirmar, a conversa é da Dany: o robô não manda mais nada para ela.
+  assert.ok(s.takeover[debbie], 'conversa marcada como "Eu assumo" sozinha');
+  msgs.push(out('SD10', toDebbie[0].text, '2026-12-15T15:27:00Z'));
+  msgs.push(inn('SD11', 'Ok thank you', '2026-12-15T15:30:00Z'));
+  setClock('2026-12-15T15:31:00Z');
+  await runAutopilotTick(deps);
+  setClock('2026-12-15T15:40:00Z');
+  await runAutopilotTick(deps);
+  assert.equal(sent.filter((m) => m.to === debbie).length, 1, 'nenhuma mensagem nova para a Debbie');
 });

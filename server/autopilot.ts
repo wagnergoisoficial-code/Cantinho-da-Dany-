@@ -567,6 +567,9 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
             it.sentBy = it.scheduledBy && it.scheduledBy !== 'automático' ? `${it.scheduledBy} (agendado)` : 'automático';
             it.sentSid = sent.sid;
             it.updatedAt = new Date().toISOString();
+            // Agenda confirmada (ou cliente impaciente): daqui para frente quem fala é a Dany.
+            // O robô fica 7 dias sem mexer nesta conversa (igual ao botão "Eu assumo").
+            if (it.urgent) s.takeover[it.phone] = new Date(now.getTime() + 7 * 24 * 60 * 60_000).toISOString();
           }
           s.stats.autoSent += 1;
           s.stats.perContact[item.phone] = (s.stats.perContact[item.phone] || 0) + 1;

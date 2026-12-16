@@ -88,7 +88,7 @@ import {
   type AutoDecision,
   type AutoThread,
 } from './server/autopilotRules.ts';
-import { analyzeScheduling, applySchedulingGuard, removeRepeatedQuestions, schedulingPromptBlock, type SchedulingContext } from './server/schedulingGuard.ts';
+import { analyzeConversation, applySchedulingGuard, removeRepeatedQuestions, removeRepeatedContent, keepOneQuestion, wrongNameIn, schedulingPromptBlock, type SchedulingContext } from './server/schedulingGuard.ts';
 import {
   createAutopilotStore,
   sanitizeSettings as sanitizeAutopilotSettings,
@@ -1478,9 +1478,10 @@ async function copilotReplyHandler(req: Request, res: Response) {
     const schedOutbound = prevMsgs.length > 0
       ? prevMsgs
       : chronologicalHistory.map((t) => (t.sentReplyEn || '').trim()).filter(Boolean);
-    const sched: SchedulingContext = analyzeScheduling(
+    const sched: SchedulingContext = analyzeConversation(
       [...chronologicalHistory.map((t) => t.clientMessageEn || ''), clientMessage],
-      schedOutbound
+      schedOutbound,
+      { houseLabel: typeof body.houseLabel === 'string' ? body.houseLabel : '' }
     );
     const noScheduleClosing = Boolean(sched.choiceLabel) || sched.timesAsked >= 1;
 
@@ -1540,8 +1541,8 @@ async function copilotReplyHandler(req: Request, res: Response) {
       ? `- Horários livres VERIFICADOS no Google Calendar conectado (use EXATAMENTE estes no fechamento): ${verifiedSlotsLabelEn}`
       : `- Agenda / horários: Google Calendar NÃO verificou vaga com data e hora livres (dias sugeridos apenas como referência: ${dateOption1} ou ${dateOption2}). PROIBIDO afirmar vaga ou horário disponível; pergunte a preferência de dia e horário e diga que vai confirmar a disponibilidade.`;
 
-    const closingInstruction = sched.choiceLabel && sched.active
-      ? `c) A cliente JÁ escolheu ${sched.choiceLabel}: confirme isso direto ("I have you down for ...") e diga que a Dany manda a confirmação em seguida. PROIBIDO perguntar dia ou horário. Sem pergunta no final.`
+    const closingInstruction = sched.choiceLabel && sched.active && sched.hasDayAndTime
+      ? `c) A cliente JÁ escolheu ${sched.choiceLabel}: confirme direto ("Scheduled ...") e ${sched.address ? 'diga que a Dany manda a confirmação' : 'peça só o endereço'}. PROIBIDO perguntar dia ou horário.`
       : noScheduleClosing
       ? 'c) Já perguntamos dia e horário antes: NÃO repita essa pergunta. Termine de forma natural, sem perguntar de novo o que já foi perguntado.'
       : calendarVerified
@@ -1790,7 +1791,7 @@ async function copilotReplyHandler(req: Request, res: Response) {
     // Última trava: nunca repetir pergunta; dia e hora escolhidos = confirma direto; irritada = Dany.
     let urgentDanyPt = '';
     if (!isNonClientClosure) {
-      const guard = applySchedulingGuard(finalReplyEn, finalReplyPt, sched, schedOutbound, firstName);
+      const guard = applySchedulingGuard(finalReplyEn, finalReplyPt, sched, schedOutbound, firstName, clientMessage);
       urgentDanyPt = guard.urgentPt;
       if (guard.needsDany && !needsDaniConfirmation) {
         needsDaniConfirmation = true;
@@ -3290,6 +3291,19 @@ async function autopilotDraftReply(thread: AutoThread, decision: AutoDecision): 
         concessionAlreadyUsedByClient: false,
         concession: null,
       };
+  // Nome certo: se o nome do lead guardado não bate com o nome desta conversa (Messenger), usa o da conversa
+  // e a trava de nome bloqueia qualquer outro.
+  const threadFirst = (thread.name || '').trim().split(/\s+/)[0] || '';
+  const leadFirst = String(body.clientName || '').trim().split(/\s+/)[0] || '';
+  if (threadFirst && leadFirst && threadFirst.toLowerCase() !== leadFirst.toLowerCase()) {
+    return {
+      replyEn: '',
+      replyPt: '',
+      clientTextPt: '',
+      needsDany: true,
+      danyReason: `nome não bate: a conversa é de ${threadFirst}, mas o lead ligado ao número é ${leadFirst}. Confira antes de responder`,
+    };
+  }
   const { status, payload } = await invokeInternalHandler(copilotReplyHandler, body);
   if (status !== 200) throw new Error(typeof payload.error === 'string' ? payload.error : `Copiloto respondeu ${status}`);
   const replyEn = typeof payload.replyEnglish === 'string' ? payload.replyEnglish.trim() : '';
@@ -3332,7 +3346,7 @@ async function autopilotDraftFollowUp(thread: AutoThread, decision: AutoDecision
   // Caso Debbie: se ela já escolheu dia e hora, seguimento automático não pergunta de novo: vai para a Dany.
   const sorted = [...thread.messages].sort((a, b) => a.at.localeCompare(b.at));
   const outbound = sorted.filter((m) => m.direction === 'out' && m.body).map((m) => m.body);
-  const sched = analyzeScheduling(sorted.filter((m) => m.direction === 'in').map((m) => m.body), outbound);
+  const sched = analyzeConversation(sorted.filter((m) => m.direction === 'in').map((m) => m.body), outbound);
   if (sched.choiceLabel) {
     return {
       replyEn: '',
@@ -3346,8 +3360,17 @@ async function autopilotDraftFollowUp(thread: AutoThread, decision: AutoDecision
   if (status !== 200) throw new Error(typeof payload.error === 'string' ? payload.error : `Seguimento respondeu ${status}`);
   const rawFollowEn = typeof payload.english === 'string' ? payload.english.trim() : '';
   // Nunca repetir uma pergunta que já saiu (ex.: "What day and time do you prefer...").
-  const replyEn = rawFollowEn ? removeRepeatedQuestions(rawFollowEn, outbound, false) : '';
-  const blocked = replyEn ? blockingSendIssue(replyEn) : 'resposta vazia';
+  const replyEn = rawFollowEn
+    ? keepOneQuestion(removeRepeatedContent(removeRepeatedQuestions(rawFollowEn, outbound, false), outbound, ''))
+    : '';
+  // Nome de outra cliente na mensagem = bloqueia (caso "Maddy" na conversa da Debbie).
+  const followName = String((entry.body as Record<string, unknown>).clientName || thread.name || '').trim().split(/\s+/)[0] || '';
+  const wrongName = replyEn ? wrongNameIn(replyEn, followName) : '';
+  const blocked = wrongName
+    ? `nome errado na mensagem ("${wrongName}")`
+    : replyEn
+    ? blockingSendIssue(replyEn)
+    : 'resposta vazia ou repetida';
   return {
     replyEn: blocked ? '' : replyEn,
     replyPt: typeof payload.portuguese === 'string' ? payload.portuguese.trim() : '',

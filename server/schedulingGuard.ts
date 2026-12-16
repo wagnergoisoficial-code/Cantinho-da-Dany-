@@ -1,14 +1,19 @@
-// Trava de agendamento da conversa (regras puras, sem rede): nunca repetir pergunta.
+// Trava da conversa (regras puras, sem rede): memória do que já sabemos e nunca repetir.
 //
-// Caso real (Debbie, 2026-12-15): ela respondeu "quinta às 10", depois "sexta às 10",
-// disse que outro dia não serve, e o agente perguntou 5 vezes
-// "What day and time do you prefer so I can confirm availability?".
-// Causa: a trava de agenda colava essa pergunta no fim de TODA resposta.
+// Caso real (Debbie, 2026-12-15): ela respondeu quinta/sexta 10h umas 7 vezes e o agente
+// repetiu "What day and time do you prefer so I can confirm availability?" 5 vezes,
+// repetiu preço e "2,000 cleanings", e chegou a chamá-la de "Maddy" (nome de outra cliente).
 //
-// Regras deste arquivo:
-// 1. Se a cliente já disse dia e hora, ninguém pergunta de novo: a resposta confirma.
-// 2. Nenhuma pergunta que já saiu numa mensagem nossa sai de novo.
-// 3. Irritação ou ultimato: para de enrolar; confirma (se ela já escolheu) ou chama a Dany.
+// As 7 regras do Wagner (2026-12-16), todas aplicadas aqui na resposta pronta:
+// 1. Memória: lê a conversa toda (nome, quartos, banheiros, preço, dia, hora, endereço);
+//    o que já foi respondido nunca é perguntado de novo.
+// 2. Cliente escolheu dia e hora: a próxima mensagem confirma. Nunca devolve a pergunta.
+// 3. Uma pergunta por mensagem; no máximo 2 mensagens seguidas perguntando sem avançar,
+//    depois disso chama a Dany.
+// 4. Nome de outra pessoa na mensagem = envio bloqueado.
+// 5. Irritação ou ultimato: desculpa uma vez, confirma o que ela escolheu e chama a Dany.
+// 6. Sem texto repetido (preço, lista de serviços, "2,000 cleanings"): uma vez só.
+// 7. Fechamento: "Scheduled [dia] at [hora]. Can you send me your address, please?"
 //
 // Sem "parameter properties", enum ou namespace (o servidor roda com `node server.ts`).
 
@@ -17,26 +22,38 @@ export interface ChosenSlot {
   time: string; // "10am" ou '' (não disse)
 }
 
-export interface SchedulingContext {
-  /** O que ela escolheu, na ordem em que disse (sem dias que ela recusou). */
+export interface ConversationState {
+  /** Dias/horários que ela escolheu ou aceitou; o 1º é o principal. */
   slots: ChosenSlot[];
   /** "Thursday at 10am or Friday at 10am" ('' se ela não escolheu dia). */
   choiceLabel: string;
-  /** Ela deu dia E hora (pelo menos um dia com hora). */
+  /** O principal tem dia E hora. */
   hasDayAndTime: boolean;
+  bedrooms: string;
+  bathrooms: string;
+  address: string;
+  /** Já mandamos preço em dólar. */
+  priceSent: boolean;
   /** Irritação ou ultimato na última mensagem dela. */
   frustrated: boolean;
-  /** Trecho que mostrou a irritação (para a Dany ler). */
   frustrationQuote: string;
   /** Quantas mensagens nossas já perguntaram dia ou horário. */
   timesAsked: number;
+  /** Mensagens nossas seguidas (no fim) que terminam em pergunta. */
+  trailingQuestions: number;
+  /** A última mensagem dela trouxe informação nova (dia, hora, quartos, endereço...). */
+  progressed: boolean;
+  /** Já pedimos desculpa antes. */
+  apologized: boolean;
   /**
-   * A conversa está no assunto agenda agora: a última dela fala de dia/hora,
-   * ela está irritada, ou a nossa última mensagem perguntou dia/hora.
-   * (Se ela marcou semana passada e agora pergunta outra coisa, não força confirmação.)
+   * A conversa está no assunto agenda agora: a última dela fala de dia/hora ou aceita
+   * a nossa proposta, ela está irritada, ou a nossa última mensagem perguntou dia/hora.
    */
   active: boolean;
 }
+
+/** Nome antigo, mantido para quem já importava. */
+export type SchedulingContext = ConversationState;
 
 const DAY_NAMES: [RegExp, string][] = [
   [/^mon(?:day)?$/i, 'Monday'],
@@ -63,7 +80,7 @@ const DAY_TOKEN =
 const DATE_TOKEN = /\b(\d{1,2})\/(\d{1,2})\b(?!\/\d)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi;
 
 const TIME_TOKEN =
-  /\b(\d{1,2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?|h\b)|\b(?:at|around|by|@|after|before|às|as)\s*(\d{1,2})(?::(\d{2}))?\b(?!\s*(?:\/|bed|bath|br|ba|sq|min|hour|hr|dollar|\$|%|day|week))|\b(noon|midday|meio[- ]dia)\b|\b(morning|afternoon|manh[aã]|tarde)\b/gi;
+  /\b(\d{1,2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?|h\b)|\b(?:at|around|by|@|after|before|às|as)\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?)?(?![\w/])(?!\s*(?:\/|bed|bath|br|ba|sq|min|hour|hr|dollar|\$|%|day|week))|\b(noon|midday|meio[- ]dia)\b|\b(morning|afternoon|manh[aã]|tarde)\b/gi;
 
 const NEGATED_DAY_AFTER =
   /^\s*(?:(?:at|around)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*)?(?:is|isn'?t|does(?:n'?t| not)|won'?t|can'?t|will not|is not|wouldn'?t)\s*(?:work|good|ok|okay|possible)?(?:\s+for me)?\s*(?:,|\.|$)|^\s*(?:is|are)\s+(?:no good|bad|busy|out)|^\s*(?:n[aã]o\s+(?:d[aá]|posso|serve))/i;
@@ -125,9 +142,9 @@ function findTimes(text: string): Found[] {
   while ((m = TIME_TOKEN.exec(text))) {
     let value = '';
     if (m[1]) value = normalizeTime(m[1], m[2], m[3]);
-    else if (m[4]) value = normalizeTime(m[4], m[5], undefined);
-    else if (m[6]) value = '12pm';
-    else if (m[7]) value = /^(?:morning|manh)/i.test(m[7]) ? 'in the morning' : 'in the afternoon';
+    else if (m[4]) value = normalizeTime(m[4], m[5], m[6]);
+    else if (m[7]) value = '12pm';
+    else if (m[8]) value = /^(?:morning|manh)/i.test(m[8]) ? 'in the morning' : 'in the afternoon';
     if (value) out.push({ index: m.index, value });
   }
   return out;
@@ -206,44 +223,103 @@ export function asksDayOrTime(sentence: string): boolean {
   return /\b(let me know (?:what|which|when)|tell me (?:what|which|when)|me (?:diga|fala|avisa) (?:qual|quando))\b/i.test(s);
 }
 
+
+const QUESTION_END = /\?\s*$/;
+
+function hasQuestion(text: string): boolean {
+  return /\?/.test(text || '');
+}
+
 function countAsks(outbound: string[]): number {
   return outbound.filter((m) => splitSentences(m).some(asksDayOrTime)).length;
 }
 
-/**
- * Lê a conversa: o que ela escolheu, se está irritada e quantas vezes já perguntamos.
- * clientMessages e outbound em ordem cronológica.
- */
-export function analyzeScheduling(clientMessages: string[], outbound: string[]): SchedulingContext {
+const AFFIRMATIVE =
+  /^\s*(?:yes|yeah|yep|yup|sure|ok|okay|k|sounds good|that works|works for me|perfect|great|good|fine|deal|let'?s do (?:it|that)|book it|confirmed?|sim|pode ser|fechado|combinado|beleza)\b/i;
+
+const BEDROOMS = /\b(\d{1,2})\s*(?:-\s*)?(?:bed(?:room)?s?|br|bd|quartos?)\b/i;
+const BATHROOMS = /\b(\d{1,2}(?:\.5)?)\s*(?:-\s*)?(?:bath(?:room)?s?|ba|banheiros?)\b/i;
+const ADDRESS =
+  /\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s){0,4}(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|blvd|boulevard|way|pl|place|ter|terrace|cir|circle|hwy|highway|pkwy|parkway|trl|trail|sq|square)\b\.?(?:[^\n]{0,40}?\b\d{5}\b)?/i;
+
+/** Lê a conversa toda (mensagens dela e nossas, em ordem) e monta o que já sabemos. */
+export function analyzeConversation(clientMessages: string[], outbound: string[], known: { houseLabel?: string } = {}): ConversationState {
+  const msgs = clientMessages.map((m) => (m || '').replace(/[’]/g, "'").trim()).filter(Boolean);
+  const outs = outbound.map((m) => (m || '').replace(/[’]/g, "'").trim()).filter(Boolean);
   const byDay = new Map<string, ChosenSlot>();
-  const msgs = clientMessages.map((m) => (m || '').trim()).filter(Boolean);
+  let accepted: ChosenSlot | null = null;
   for (const msg of msgs) {
-    for (const s of extractSlots(msg)) {
+    const found = extractSlots(msg);
+    for (const s of found) {
       const prev = byDay.get(s.day);
       byDay.set(s.day, { day: s.day, time: s.time || prev?.time || '' });
     }
-    // Hora sozinha ("10am is better") completa o último dia sem hora.
-    if (extractSlots(msg).length === 0) {
-      const times = findTimes(msg.replace(/[’]/g, "'"));
+    if (found.length === 0) {
+      // Hora sozinha ("10am is better") completa o último dia sem hora.
+      const times = findTimes(msg);
       const lastOpen = [...byDay.values()].reverse().find((s) => !s.time);
       if (times.length === 1 && lastOpen) lastOpen.time = times[0].value;
     }
   }
-  const slots = [...byDay.values()].slice(0, 3);
-  const last = msgs[msgs.length - 1] || '';
-  const quote = frustrationQuote(last);
-  const lastOut = outbound[outbound.length - 1] || '';
+  // "Yes" logo depois de nós propormos um dia e hora = ela aceitou essa proposta.
+  const lastMsg = msgs[msgs.length - 1] || '';
+  const lastOut = outs[outs.length - 1] || '';
+  if (AFFIRMATIVE.test(lastMsg) && extractSlots(lastMsg).length === 0) {
+    const proposed = extractSlots(lastOut).filter((s) => s.time);
+    if (proposed.length === 1) accepted = proposed[0];
+  }
+  let slots = [...byDay.values()];
+  if (accepted) slots = [accepted, ...slots.filter((s) => s.day !== accepted!.day)];
+  slots = slots.slice(0, 3);
+
+  const allClient = msgs.join('\n');
+  const house = `${known.houseLabel || ''}\n${allClient}`;
+  const bedrooms = (house.match(BEDROOMS) || [])[1] || '';
+  const bathrooms = (house.match(BATHROOMS) || [])[1] || '';
+  const address = ((allClient.match(ADDRESS) || [])[0] || '').trim();
+
+  const quote = frustrationQuote(lastMsg);
+  let trailingQuestions = 0;
+  for (let i = outs.length - 1; i >= 0 && hasQuestion(outs[i]); i -= 1) trailingQuestions += 1;
+
+  // Progresso: a última mensagem dela trouxe algo que a anterior ainda não tinha.
+  const before = msgs.slice(0, -1).join('\n');
+  const progressed =
+    Boolean(accepted) ||
+    extractSlots(lastMsg).some((s) => !extractSlots(before).some((b) => b.day === s.day && b.time === s.time)) ||
+    (BEDROOMS.test(lastMsg) && !BEDROOMS.test(before)) ||
+    (BATHROOMS.test(lastMsg) && !BATHROOMS.test(before)) ||
+    (ADDRESS.test(lastMsg) && !ADDRESS.test(before)) ||
+    (hasQuestion(lastMsg) && !frustrationQuote(lastMsg));
+
   const active =
-    extractSlots(last).length > 0 || findTimes(last).length > 0 || Boolean(quote) || splitSentences(lastOut).some(asksDayOrTime);
+    Boolean(accepted) ||
+    extractSlots(lastMsg).length > 0 ||
+    findTimes(lastMsg).length > 0 ||
+    Boolean(quote) ||
+    splitSentences(lastOut).some(asksDayOrTime);
+
   return {
     slots,
     choiceLabel: slots.map(slotLabel).join(' or '),
-    hasDayAndTime: slots.some((s) => Boolean(s.time)),
+    hasDayAndTime: Boolean(slots[0]?.time),
+    bedrooms,
+    bathrooms,
+    address,
+    priceSent: outs.some((m) => /\$\s?\d/.test(m)),
     frustrated: Boolean(quote),
     frustrationQuote: quote,
-    timesAsked: countAsks(outbound),
+    timesAsked: countAsks(outs),
+    trailingQuestions,
+    progressed,
+    apologized: outs.some((m) => /\b(?:sorry|apologi[sz]e|desculp)/i.test(m)),
     active,
   };
+}
+
+/** Compatível com a 1ª versão: (mensagens dela, mensagens nossas). */
+export function analyzeScheduling(clientMessages: string[], outbound: string[]): ConversationState {
+  return analyzeConversation(clientMessages, outbound);
 }
 
 function tokens(s: string): Set<string> {
@@ -256,20 +332,30 @@ function tokens(s: string): Set<string> {
   );
 }
 
-function similar(a: string, b: string): boolean {
+function similar(a: string, b: string, min = 0.6): boolean {
   const A = tokens(a);
   const B = tokens(b);
   if (A.size === 0 || B.size === 0) return false;
   let inter = 0;
   for (const w of A) if (B.has(w)) inter += 1;
-  return inter / (A.size + B.size - inter) >= 0.6;
+  return inter / (A.size + B.size - inter) >= min;
+}
+
+/** A frase pergunta algo que já sabemos (quartos, banheiros, endereço, nome)? */
+function asksKnownThing(sentence: string, st: ConversationState, firstName: string): boolean {
+  if (!QUESTION_END.test(sentence) && !/\b(let me know|send me|tell me)\b/i.test(sentence)) return false;
+  if (st.bedrooms && /\b(bed(?:room)?s?|quartos?)\b/i.test(sentence)) return true;
+  if (st.bathrooms && /\b(bath(?:room)?s?|banheiros?)\b/i.test(sentence)) return true;
+  if (st.address && /\b(address|endere[cç]o|where (?:is|are) (?:the|your) (?:home|house))\b/i.test(sentence)) return true;
+  if (firstName && /\b(your name|seu nome)\b/i.test(sentence)) return true;
+  return false;
 }
 
 /** Tira de um texto as perguntas que já saíram antes e, se `noScheduleQuestion`, toda pergunta de dia/hora. */
 export function removeRepeatedQuestions(text: string, outbound: string[], noScheduleQuestion: boolean): string {
-  const sentOnes = outbound.flatMap(splitSentences).filter((s) => /\?\s*$/.test(s) || asksDayOrTime(s));
+  const sentOnes = outbound.flatMap(splitSentences).filter((s) => QUESTION_END.test(s) || asksDayOrTime(s));
   const kept = splitSentences(text).filter((s) => {
-    const isQuestion = /\?\s*$/.test(s) || asksDayOrTime(s);
+    const isQuestion = QUESTION_END.test(s) || asksDayOrTime(s);
     if (!isQuestion) return true;
     if (noScheduleQuestion && asksDayOrTime(s)) return false;
     return !sentOnes.some((prev) => similar(prev, s));
@@ -277,56 +363,143 @@ export function removeRepeatedQuestions(text: string, outbound: string[], noSche
   return kept.join(' ').replace(/\s{2,}/g, ' ').trim();
 }
 
+const PRICE_QUESTION = /\b(how much|price|cost|quote|rate|charge|\$|quanto|pre[cç]o|valor)\b/i;
+const SOCIAL_PROOF = /\b2,?000\b|\bthousands? of (?:cleanings|homes)\b/i;
+const SERVICE_LIST = /\b(?:we (?:also )?(?:offer|do|provide)|includes?|including|our services)\b/i;
+
+/** Regra 6: tira preço, prova social, lista de serviços e frases que já saíram antes. */
+export function removeRepeatedContent(text: string, outbound: string[], clientMessage: string): string {
+  const prevSentences = outbound.flatMap(splitSentences);
+  const prevAll = outbound.join('\n');
+  const askedPrice = PRICE_QUESTION.test(clientMessage || '');
+  const kept = splitSentences(text).filter((s) => {
+    if (/\$\s?\d/.test(s) && /\$\s?\d/.test(prevAll) && !askedPrice) return false;
+    if (SOCIAL_PROOF.test(s) && SOCIAL_PROOF.test(prevAll)) return false;
+    if (SERVICE_LIST.test(s) && (s.match(/,/g) || []).length >= 2 && prevSentences.some((p) => SERVICE_LIST.test(p))) return false;
+    // Saudação curta ("Hi Debbie,") não conta como repetida.
+    if (tokens(s).size >= 4 && prevSentences.some((p) => similar(p, s, 0.7))) return false;
+    return true;
+  });
+  return kept.join(' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+/** Regra 3: uma pergunta por mensagem (fica a última). */
+export function keepOneQuestion(text: string): string {
+  const sentences = splitSentences(text);
+  let lastQ = -1;
+  sentences.forEach((s, i) => {
+    if (QUESTION_END.test(s)) lastQ = i;
+  });
+  return sentences
+    .filter((s, i) => !QUESTION_END.test(s) || i === lastQ)
+    .join(' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+const NOT_A_NAME = new Set([
+  'dany', 'dani', 'there', 'again', 'so', 'team', 'friend', 'all', 'everyone', 'and', 'for', 'from', 'yes', 'no', 'ok', 'okay',
+  'sure', 'perfect', 'great', 'thanks', 'thank', 'you', 'got', 'it', 'just', 'quick', 'sorry', 'hi', 'hello', 'hey', 'good',
+  'morning', 'afternoon', 'evening', 'scheduled', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'the', 'this', 'that', 'we', 'i', 'my', 'our', 'your', 'can', 'could', 'would', 'will', 'please', 'awesome', 'wonderful', 'oi', 'ola', 'olá',
+  'obrigado', 'obrigada', 'perfeito', 'connecticut', 'waterbury', 'dear', 'absolutely', 'definitely', 'excellent', 'amazing',
+  'noted', 'understood', 'gotcha', 'cool', 'nice', 'done', 'welcome', 'totally', 'exactly', 'right', 'correct', 'certainly',
+  'wow', 'oh', 'ah', 'hmm', 'alright', 'agreed', 'booked', 'confirmed', 'tomorrow', 'today', 'soon', 'later', 'cheers', 'regards',
+  'best', 'congrats', 'clean', 'pro', 'otimo', 'ótimo', 'claro', 'certo', 'combinado', 'agendado', 'beleza', 'tudo',
+]);
+
+/**
+ * Regra 4: nome de outra pessoa na mensagem. Devolve o nome errado ('' = tudo certo).
+ * Olha o nome logo depois de saudação ("Hi Maddy", "Thanks Maddy,", "Perfect, Maddy.")
+ * e no começo ("Maddy, ...").
+ */
+export function wrongNameIn(text: string, firstName: string): string {
+  const own = (firstName || '').trim().toLowerCase();
+  const t = text || '';
+  const word = /[A-Za-zÀ-ÿ]{2,21}(?=\s*[,.!?]|\s*$)/g;
+  const before =
+    /(?:^|[.!?]\s+|\b(?:hi|hey|hello|thanks|thank you|ok|okay|perfect|great|sorry|good morning|good afternoon|good evening|oi|ol[aá]|obrigad[oa]|perfeito|dear)\s*,?\s+)$/i;
+  let m: RegExpExecArray | null;
+  while ((m = word.exec(t))) {
+    const name = m[0];
+    if (!/^[A-Z]/.test(name)) continue; // nome próprio começa com maiúscula
+    const low = name.toLowerCase();
+    if (NOT_A_NAME.has(low)) continue;
+    if (own && low === own) continue;
+    if (!before.test(t.slice(0, m.index))) continue;
+    return name;
+  }
+  return '';
+}
+
 /** A mensagem cita algum dia que ela escolheu? */
-export function mentionsChoice(text: string, ctx: SchedulingContext): boolean {
+export function mentionsChoice(text: string, st: ConversationState): boolean {
   const t = (text || '').toLowerCase();
-  return ctx.slots.some((s) => t.includes(s.day.toLowerCase()));
+  return st.slots.some((s) => t.includes(s.day.toLowerCase()));
 }
 
-/** Confirmação direta, sem pergunta. A Dany recebe aviso urgente para fechar a agenda. */
-export function buildChoiceConfirmation(firstName: string, ctx: SchedulingContext, isPortuguese: boolean): string {
-  const [first, ...rest] = ctx.slots;
+const PT_DAY: Record<string, string> = {
+  Monday: 'segunda',
+  Tuesday: 'terça',
+  Wednesday: 'quarta',
+  Thursday: 'quinta',
+  Friday: 'sexta',
+  Saturday: 'sábado',
+  Sunday: 'domingo',
+};
+
+/**
+ * Regra 7: fechamento. Dia e hora aceitos = "Scheduled [dia] at [hora]. Can you send me
+ * your address, please?" (se já temos o endereço, diz que a Dany manda a confirmação).
+ * Irritada: desculpa uma vez antes.
+ */
+export function buildChoiceConfirmation(firstName: string, st: ConversationState, isPortuguese: boolean): string {
+  const [first, ...rest] = st.slots;
   if (!first) return '';
+  const sorry = st.frustrated && !st.apologized;
   if (isPortuguese) {
-    const ptDay: Record<string, string> = {
-      Monday: 'segunda',
-      Tuesday: 'terça',
-      Wednesday: 'quarta',
-      Thursday: 'quinta',
-      Friday: 'sexta',
-      Saturday: 'sábado',
-      Sunday: 'domingo',
-    };
-    const lab = (s: ChosenSlot) => `${ptDay[s.day] || s.day}${s.time ? ` (${s.time})` : ''}`;
-    const backup = rest.length ? `, e ${rest.map(lab).join(' ou ')} como segunda opção` : '';
-    return `Perfeito${firstName ? `, ${firstName}` : ''}. Já anotei você para ${lab(first)}${backup}. A Dany te manda a confirmação em seguida.`;
+    const lab = (s: ChosenSlot) => `${PT_DAY[s.day] || s.day}${s.time ? ` às ${s.time}` : ''}`;
+    const backup = rest.length ? ` (${rest.map(lab).join(' ou ')} como segunda opção)` : '';
+    const open = sorry ? `Desculpe a confusão${firstName ? `, ${firstName}` : ''}.` : `Perfeito${firstName ? `, ${firstName}` : ''}.`;
+    const end = st.address ? 'A Dany te manda a confirmação em seguida.' : 'Pode me mandar seu endereço, por favor?';
+    return `${open} Agendado para ${lab(first)}${backup}. ${end}`;
   }
-  const backup = rest.length ? `, with ${rest.map(slotLabel).join(' or ')} as a backup` : '';
-  return `Perfect${firstName ? `, ${firstName}` : ''}. I have you down for ${slotLabel(first)}${backup}. Dany will text you the confirmation shortly.`;
+  const backup = rest.length ? ` (${rest.map(slotLabel).join(' or ')} as a backup)` : '';
+  const open = sorry ? `Sorry for the back and forth${firstName ? `, ${firstName}` : ''}.` : `Perfect${firstName ? `, ${firstName}` : ''}.`;
+  const end = st.address ? 'Dany will text you the confirmation shortly.' : 'Can you send me your address, please?';
+  return `${open} Scheduled ${slotLabel(first)}${backup}. ${end}`;
 }
 
-/** Instruções extras para o prompt do Copiloto. */
-export function schedulingPromptBlock(ctx: SchedulingContext): string[] {
+/** Instruções extras para o prompt do Copiloto (o que já sabemos e o que é proibido). */
+export function schedulingPromptBlock(st: ConversationState): string[] {
+  const knows: string[] = [];
+  if (st.bedrooms) knows.push(`${st.bedrooms} quartos`);
+  if (st.bathrooms) knows.push(`${st.bathrooms} banheiros`);
+  if (st.priceSent) knows.push('preço já enviado');
+  if (st.choiceLabel) knows.push(`dia e horário: ${st.choiceLabel}`);
+  if (st.address) knows.push(`endereço: ${st.address}`);
   const lines: string[] = [
-    'REGRA DURA DE CONVERSA: NUNCA repita uma pergunta que já está nas mensagens enviadas ou que a cliente já respondeu no histórico. Releia o histórico antes de perguntar qualquer coisa.',
+    'MEMÓRIA DA CONVERSA (regra dura): leia o histórico inteiro antes de responder. O que já foi respondido NUNCA é perguntado de novo.',
+    knows.length ? `JÁ SABEMOS PELA CONVERSA: ${knows.join('; ')}. PROIBIDO perguntar qualquer um desses de novo.` : '',
+    'NO MÁXIMO UMA pergunta por mensagem. Não repita preço, lista de serviços nem "2,000 cleanings" que já foram enviados: cada informação uma vez só.',
+    'Use SOMENTE o nome desta cliente. Nome de qualquer outra pessoa é erro grave.',
   ];
-  if (ctx.choiceLabel && !ctx.active) {
-    lines.push(`A cliente já escolheu dia e horário antes (${ctx.choiceLabel}). PROIBIDO perguntar dia ou horário de novo.`);
-  }
-  if (ctx.choiceLabel && ctx.active) {
+  if (st.choiceLabel && st.active && st.hasDayAndTime) {
     lines.push(
-      `DIA E HORÁRIO JÁ ESCOLHIDOS PELA CLIENTE: ${ctx.choiceLabel}. Ela JÁ RESPONDEU. PROIBIDO perguntar dia, horário ou preferência de novo e PROIBIDO a frase "What day and time do you prefer". A regra c) NÃO vale aqui: confirme direto o que ela escolheu ("I have you down for ...") e diga que a Dany manda a confirmação em seguida. Sem pergunta no final. No máximo 2 frases. Não oferecer outros dias.`
+      `A CLIENTE JÁ ESCOLHEU: ${st.choiceLabel}. PROIBIDO perguntar dia, horário ou preferência de novo (nunca "What day and time do you prefer"). Confirme assim: "Scheduled ${slotLabel(st.slots[0])}. ${st.address ? 'Dany will text you the confirmation shortly.' : 'Can you send me your address, please?'}"`
+    );
+  } else if (st.choiceLabel) {
+    lines.push(`A cliente já disse o dia (${st.choiceLabel}). PROIBIDO perguntar o dia de novo.`);
+  }
+  if (st.frustrated) {
+    lines.push(
+      `A CLIENTE ESTÁ IRRITADA OU DEU ULTIMATO ("${st.frustrationQuote}"). Pare de perguntar${st.apologized ? '' : ', peça desculpa UMA vez'}, confirme o que ela escolheu. Mensagem curta, sem argumento de venda.`
     );
   }
-  if (ctx.frustrated) {
-    lines.push(
-      `A CLIENTE ESTÁ IRRITADA OU DEU ULTIMATO ("${ctx.frustrationQuote}"). Pare de enrolar: sem argumento de venda, sem pergunta repetida, mensagem curta.`
-    );
+  if (st.timesAsked >= 1 && !st.choiceLabel) {
+    lines.push('Já perguntamos dia e horário antes: não repita a mesma pergunta.');
   }
-  if (ctx.timesAsked >= 1 && !ctx.choiceLabel) {
-    lines.push('Já perguntamos dia e horário antes: não repita a mesma pergunta. Se ela não falou de dia, responda o que ela perguntou e no máximo convide de outro jeito, uma vez.');
-  }
-  return lines;
+  return lines.filter(Boolean);
 }
 
 export interface GuardResult {
@@ -339,47 +512,67 @@ export interface GuardResult {
   urgentPt: string;
 }
 
+function toDany(reason: string): GuardResult {
+  return { en: '', pt: '', needsDany: true, danyReasonPt: reason, urgentPt: '' };
+}
+
 /**
- * Última trava antes de sair: aplica as 3 regras na resposta pronta (EN e PT).
+ * Última trava antes de sair: aplica as 7 regras na resposta pronta (EN e PT).
+ * `clientMessage` = o que ela acabou de escrever (para saber se pediu preço).
  */
 export function applySchedulingGuard(
   replyEn: string,
   replyPt: string,
-  ctx: SchedulingContext,
+  st: ConversationState,
   outbound: string[],
-  firstName: string
+  firstName: string,
+  clientMessage = ''
 ): GuardResult {
-  const locked = Boolean(ctx.choiceLabel);
-  let en = removeRepeatedQuestions(replyEn, outbound, locked);
-  let pt = removeRepeatedQuestions(replyPt, [], locked);
-  let urgentPt = '';
+  const first = (firstName || '').trim().split(/\s+/)[0] || '';
 
-  if (locked && ctx.active) {
-    // Confirma direto: se a resposta não cita o dia dela, troca pela confirmação.
-    if (!en || !mentionsChoice(en, ctx) || /\?/.test(en)) {
-      en = buildChoiceConfirmation(firstName, ctx, false);
-      pt = buildChoiceConfirmation(firstName, ctx, true);
+  // Regra 4: nome de outra pessoa = bloqueia antes de qualquer coisa.
+  const wrong = wrongNameIn(replyEn, first);
+  if (wrong) {
+    return toDany(`nome errado na mensagem ("${wrong}"${first ? `, a cliente é ${first}` : ''}): envio bloqueado`);
+  }
+
+  // Regras 2, 5 e 7: dia e hora escolhidos (ou aceitos) = confirma e pede o endereço.
+  if (st.choiceLabel && st.active && st.hasDayAndTime) {
+    // Já confirmamos esse horário antes: não repete a confirmação, a conversa é da Dany.
+    const label = slotLabel(st.slots[0]).toLowerCase();
+    if (outbound.some((m) => /\bscheduled\b|\bhave you down\b/i.test(m) && m.toLowerCase().includes(label))) {
+      return toDany(`agenda já confirmada (${st.choiceLabel}): a Dany assume a conversa`);
     }
-    urgentPt = `${firstName || 'A cliente'} escolheu ${ctx.choiceLabel}${
-      ctx.frustrated ? ` e está impaciente ("${ctx.frustrationQuote}")` : ''
-    }. Confirme a agenda com ela agora.`;
+    const en = buildChoiceConfirmation(first, st, false);
+    const pt = buildChoiceConfirmation(first, st, true);
+    const urgentPt = `${first || 'A cliente'} ${st.frustrated ? 'está impaciente e ' : ''}escolheu ${st.choiceLabel}${
+      st.frustrated ? ` ("${st.frustrationQuote}")` : ''
+    }. A resposta confirmou${st.address ? '' : ' e pediu o endereço'}: assuma a conversa e feche a agenda agora.`;
     return { en, pt, needsDany: false, danyReasonPt: '', urgentPt };
   }
 
-  if (ctx.frustrated && !locked) {
-    return {
-      en: '',
-      pt: '',
-      needsDany: true,
-      danyReasonPt: `cliente irritada ou deu ultimato ("${ctx.frustrationQuote}"): responda você agora`,
-      urgentPt: '',
-    };
+  // Regra 5 sem dia escolhido: para de perguntar e chama a Dany.
+  if (st.frustrated) {
+    return toDany(`cliente irritada ou deu ultimato ("${st.frustrationQuote}"): responda você agora`);
   }
 
-  if (!en && replyEn.trim()) {
-    // Só sobrou pergunta repetida: melhor a Dany responder do que perguntar de novo.
-    return { en: '', pt: '', needsDany: true, danyReasonPt: 'a resposta só repetia uma pergunta já feita', urgentPt: '' };
+  // Regras 1 e 6: tira o que repete (pergunta já feita, coisa que já sabemos, preço, "2,000"...).
+  const lockDay = Boolean(st.choiceLabel);
+  let en = removeRepeatedQuestions(replyEn, outbound, lockDay);
+  en = splitSentences(en).filter((s) => !asksKnownThing(s, st, first)).join(' ');
+  en = removeRepeatedContent(en, outbound, clientMessage);
+  // Regra 3: uma pergunta por mensagem.
+  en = keepOneQuestion(en);
+
+  if (!en && replyEn.trim()) return toDany('a resposta só repetia o que já foi dito ou perguntado');
+  // Regra 3: 2 mensagens seguidas perguntando sem avançar = chama a Dany.
+  if (hasQuestion(en) && st.trailingQuestions >= 2 && !st.progressed) {
+    return toDany('2 perguntas seguidas sem a conversa avançar: responda você');
   }
-  if (!pt) pt = replyPt;
-  return { en, pt, needsDany: false, danyReasonPt: '', urgentPt };
+
+  let pt = removeRepeatedQuestions(replyPt, [], lockDay);
+  pt = keepOneQuestion(pt);
+  // Se o inglês mudou muito, o português (só para a Dany ler) segue a mesma ideia.
+  if (en !== replyEn.trim() && !pt) pt = replyPt;
+  return { en, pt, needsDany: false, danyReasonPt: '', urgentPt: '' };
 }
