@@ -16,6 +16,8 @@ import {
 import { CopilotAnalysisResult, LeadQuoteRecord, PricingConfig } from '../types/pricing';
 import { SmsInboxState } from '../hooks/useSmsInbox';
 import { apiFetch } from '../utils/apiClient';
+import { AgentPauseButton } from './AgentPauseButton';
+import { buildLeadFromConversation, nameFromGreeting } from '../utils/leadFromConversation';
 import { isTestPhone } from '../utils/testLead';
 import {
   applySentReplyToLead,
@@ -68,6 +70,8 @@ interface SmsInboxViewProps {
   config: PricingConfig;
   onUpdateLead: (updated: LeadQuoteRecord) => void;
   onOpenLead: (leadId: string) => void;
+  /** Cria a ficha do lead a partir da conversa (conversa sem lead). */
+  onCreateLead?: (lead: LeadQuoteRecord) => void;
   /** Abrir esta conversa (vindo do lead ou do Mandar hoje). */
   focusPhone?: { phone: string; nonce: number } | null;
 }
@@ -115,7 +119,7 @@ export const SmsInboxView: React.FC<SmsInboxViewProps> = ({
   config,
   onUpdateLead,
   onOpenLead,
-  focusPhone = null,
+  focusPhone = null, onCreateLead,
 }) => {
   const { status, threads, loading, error, readMap, refresh, markRead, addLocalOutbound } = inbox;
   const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
@@ -330,6 +334,14 @@ export const SmsInboxView: React.FC<SmsInboxViewProps> = ({
               }}
               onUpdateLead={onUpdateLead}
               onOpenLead={onOpenLead}
+              onCreateLead={
+                onCreateLead
+                  ? (newLead) => {
+                      onCreateLead(newLead);
+                      linkLead(selectedThread.phone, newLead.id);
+                    }
+                  : undefined
+              }
               onSent={(message) => {
                 setActiveDraft(null);
                 addLocalOutbound(selectedThread.phone, message);
@@ -526,6 +538,7 @@ interface ConversationPaneProps {
   onBack: () => void;
   onUpdateLead: (updated: LeadQuoteRecord) => void;
   onOpenLead: (leadId: string) => void;
+  onCreateLead?: (lead: LeadQuoteRecord) => void;
   onSent: (message: SmsMessage) => void;
   /** Texto do orçamento vindo da calculadora (já abre no campo de resposta). */
   initialDraft?: string;
@@ -546,6 +559,7 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
   onBack,
   onUpdateLead,
   onOpenLead,
+  onCreateLead,
   onSent,
   initialDraft = '',
   newContact = null,
@@ -871,6 +885,22 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
             Abrir lead
           </button>
         )}
+        {!lead && onCreateLead && (
+          <button
+            type="button"
+            onClick={() => {
+              const msgs = thread.messages.map((m) => ({ direction: m.direction, text: m.body || '' }));
+              const guess = nameFromGreeting(msgs.filter((m) => m.direction === 'out').map((m) => m.text));
+              const name = window.prompt('Nome da cliente para a ficha:', guess) ?? '';
+              if (!name.trim()) return;
+              onCreateLead(buildLeadFromConversation({ phone: thread.phone, name: name.trim(), messages: msgs, config }));
+            }}
+            className="h-8 px-3 rounded-lg border border-[#0B6273] text-[#0B6273] bg-white text-xs font-semibold hover:bg-[#EAF4F6]"
+          >
+            Criar ficha do lead
+          </button>
+        )}
+        {!isTestPhone(thread.phone) && <AgentPauseButton phone={thread.phone} />}
         <label className="flex items-center gap-1.5 text-xs text-slate-600">
           <Link2 className="w-3.5 h-3.5" />
           <select

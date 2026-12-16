@@ -20,6 +20,8 @@
 export interface ChosenSlot {
   day: string; // "Thursday" ou "12/18"
   time: string; // "10am" ou '' (não disse)
+  /** Data colada no dia da semana ("Saturday, Dec 19" -> "Dec 19"). */
+  date?: string;
 }
 
 export interface ConversationState {
@@ -75,7 +77,7 @@ const DAY_NAMES: [RegExp, string][] = [
 // Nomes curtos ("sat", "sun", "wed", "mon") só valem com ponto ou antes de hora,
 // para "sat down" ou "sun" não virarem dia.
 const DAY_TOKEN =
-  /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|tues|thurs|thur|thu|weds|fri|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|(?:mon|tue|wed|sat|sun)(?=\.|\s+(?:at\s+)?\d))\b\.?/gi;
+  /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|tues|thurs|thur|thu|weds|fri|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|(?:mon|tue|wed|sat|sun)(?=\.|\s+(?:at\s+)?\d|\s+(?:is|works?|would|will|sounds|ok|okay|fine|good|please|then|morning|afternoon|am|pm)\b|\s*[,!?]|\s*$))\b\.?/gi;
 
 const DATE_TOKEN = /\b(\d{1,2})\/(\d{1,2})\b(?!\/\d)|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi;
 
@@ -83,7 +85,7 @@ const TIME_TOKEN =
   /\b(\d{1,2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?|h\b)|\b(?:at|around|by|@|after|before|às|as)\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?)?(?![\w/])(?!\s*(?:\/|bed|bath|br|ba|sq|min|hour|hr|dollar|\$|%|day|week))|\b(noon|midday|meio[- ]dia)\b|\b(morning|afternoon|manh[aã]|tarde)\b/gi;
 
 const NEGATED_DAY_AFTER =
-  /^\s*(?:(?:at|around)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*)?(?:is|isn'?t|does(?:n'?t| not)|won'?t|can'?t|will not|is not|wouldn'?t)\s*(?:work|good|ok|okay|possible)?(?:\s+for me)?\s*(?:,|\.|$)|^\s*(?:is|are)\s+(?:no good|bad|busy|out)|^\s*(?:n[aã]o\s+(?:d[aá]|posso|serve))/i;
+  /^\s*(?:(?:at|around)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*)?(?:isn'?t|does(?:n'?t| not)|won'?t|can'?t|will not|is not|wouldn'?t)\s*(?:work|good|ok|okay|possible)?(?:\s+for me)?\s*(?:,|\.|$)|^\s*(?:is|are)\s+(?:no good|bad|busy|out)|^\s*(?:n[aã]o\s+(?:d[aá]|posso|serve))/i;
 const NEGATED_DAY_BEFORE = /\b(?:not|no|except|but not|can'?t do|cannot do|n[aã]o(?: posso| d[aá])?(?: na| no)?)\s*$/i;
 
 function canonicalDay(token: string): string {
@@ -107,6 +109,7 @@ function normalizeTime(hourRaw: string, minRaw: string | undefined, suffixRaw: s
 interface Found {
   index: number;
   value: string;
+  end?: number;
 }
 
 function findDays(text: string): Found[] {
@@ -119,21 +122,40 @@ function findDays(text: string): Found[] {
     const before = text.slice(Math.max(0, m.index - 20), m.index);
     const after = text.slice(m.index + m[0].length, m.index + m[0].length + 40);
     if (NEGATED_DAY_BEFORE.test(before) || NEGATED_DAY_AFTER.test(after)) continue;
-    out.push({ index: m.index, value: day });
+    out.push({ index: m.index, value: day, end: m.index + m[0].length });
   }
   DATE_TOKEN.lastIndex = 0;
   while ((m = DATE_TOKEN.exec(text))) {
     if (m[1] && m[2]) {
       const mo = Number(m[1]);
       const d = Number(m[2]);
-      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) out.push({ index: m.index, value: `${mo}/${d}` });
+      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) out.push({ index: m.index, value: `${mo}/${d}`, end: m.index + m[0].length });
     } else if (m[3] && m[4]) {
       const mon = m[3].charAt(0).toUpperCase() + m[3].slice(1, 3).toLowerCase();
-      out.push({ index: m.index, value: `${mon} ${Number(m[4])}` });
+      out.push({ index: m.index, value: `${mon} ${Number(m[4])}`, end: m.index + m[0].length });
     }
   }
-  return out.sort((a, b) => a.index - b.index);
+  out.sort((a, b) => a.index - b.index);
+  // "Saturday, Dec 19" é UM dia só: a data fica colada no dia da semana.
+  const merged: Found[] = [];
+  for (const f of out) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      WEEKDAYS.has(prev.value) &&
+      !WEEKDAYS.has(f.value) &&
+      /^[\s,]{0,3}(?:the\s+)?$/i.test(text.slice(prev.end ?? prev.index, f.index))
+    ) {
+      prev.value = `${prev.value}|${f.value}`;
+      prev.end = f.end;
+      continue;
+    }
+    merged.push({ ...f });
+  }
+  return merged;
 }
+
+const WEEKDAYS = new Set(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);
 
 function findTimes(text: string): Found[] {
   const out: Found[] = [];
@@ -162,7 +184,8 @@ export function extractSlots(text: string): ChosenSlot[] {
     const after = times.find((t) => t.index > d.index && t.index < nextDayAt);
     const prevDayAt = i > 0 ? days[i - 1].index : -1;
     const before = [...times].reverse().find((t) => t.index < d.index && t.index > prevDayAt && d.index - t.index < 20);
-    return { day: d.value, time: (after || before)?.value || '' };
+    const [day, date] = d.value.split('|');
+    return { day, time: (after || before)?.value || '', ...(date ? { date } : {}) };
   });
   // "Thursday or Friday at 10": a única hora vale para todos os dias sem hora.
   const distinctTimes = [...new Set(times.map((t) => t.value))];
@@ -171,8 +194,9 @@ export function extractSlots(text: string): ChosenSlot[] {
 }
 
 function slotLabel(s: ChosenSlot): string {
-  if (!s.time) return s.day;
-  return s.time.startsWith('in the') ? `${s.day} ${s.time}` : `${s.day} at ${s.time}`;
+  const day = s.date ? `${s.day}, ${s.date}` : s.day;
+  if (!s.time) return day;
+  return s.time.startsWith('in the') ? `${day} ${s.time}` : `${day} at ${s.time}`;
 }
 
 const FRUSTRATION_PATTERNS: RegExp[] = [
@@ -245,6 +269,16 @@ const ADDRESS =
 /** "Apt. 1-404", "Unit 3B", "Suite 200": também é endereço (prédio sem rua na mesma mensagem). */
 const APARTMENT = /\b(?:apt|apartment|unit|suite|ste)\.?\s*#?\s*[A-Za-z0-9][\w-]{0,8}\b[^\n]{0,60}/i;
 
+/** A proposta mais recente com UM dia e hora (a mais nova primeiro). null = não propusemos ou demos opções. */
+function latestProposal(outs: string[]): ChosenSlot | null {
+  for (let i = outs.length - 1; i >= 0; i -= 1) {
+    const withTime = extractSlots(outs[i]).filter((x) => x.time);
+    if (withTime.length === 1) return withTime[0];
+    if (withTime.length > 1) return null;
+  }
+  return null;
+}
+
 /** Lê a conversa toda (mensagens dela e nossas, em ordem) e monta o que já sabemos. */
 export interface TranscriptLine {
   dir: 'in' | 'out';
@@ -273,36 +307,62 @@ export function analyzeConversation(
       if (times.length === 1 && lastOpen) lastOpen.time = times[0].value;
     }
   }
-  // "Yes" logo depois de nós propormos um dia e hora = ela aceitou essa proposta.
+  // "Yes" logo depois de nós propormos um dia e hora = ela aceitou essa proposta. Vale a proposta
+  // mais recente entre as nossas mensagens desde a última dela (caso Ennio: proposta às 07:48,
+  // seguimento do preço às 09:00, "Yes" às 09:07 = aceitou sábado às 9h).
   const lastMsg = msgs[msgs.length - 1] || '';
   const lastOut = outs[outs.length - 1] || '';
+  const lines = (known.transcript || []).map((l) => ({ dir: l.dir, text: (l.text || '').replace(/[’]/g, "'").trim() })).filter((l) => l.text);
+  const streakBefore = (i: number): string[] => {
+    const out: string[] = [];
+    let k = i - 1;
+    while (k >= 0 && lines[k].dir === 'in') k -= 1; // várias mensagens dela seguidas
+    for (; k >= 0 && lines[k].dir === 'out'; k -= 1) out.unshift(lines[k].text);
+    return out;
+  };
   let acceptedNow = false;
   if (AFFIRMATIVE.test(lastMsg) && extractSlots(lastMsg).length === 0) {
-    const proposed = extractSlots(lastOut).filter((s) => s.time);
-    if (proposed.length === 1) {
-      accepted = proposed[0];
+    const lastIn = [...lines].map((l, i) => ({ l, i })).reverse().find((x) => x.l.dir === 'in');
+    const candidates = lines.length && lastIn ? streakBefore(lastIn.i) : [lastOut];
+    const proposed = latestProposal(candidates.length ? candidates : [lastOut]);
+    if (proposed) {
+      accepted = proposed;
       acceptedNow = true;
     }
   }
   // Conversa em ordem (quando temos): "Yes" a uma proposta nossa lá atrás também vale.
-  if (!accepted && known.transcript) {
-    const lines = known.transcript.filter((l) => (l.text || '').trim());
+  if (!accepted && lines.length) {
     for (let i = 1; i < lines.length; i += 1) {
       const l = lines[i];
       if (l.dir !== 'in' || !AFFIRMATIVE.test(l.text) || extractSlots(l.text).length > 0) continue;
-      let k = i - 1;
-      while (k >= 0 && lines[k].dir === 'in') k -= 1;
-      const proposed = k >= 0 ? extractSlots(lines[k].text).filter((x) => x.time) : [];
-      if (proposed.length === 1) accepted = proposed[0];
+      const proposed = latestProposal(streakBefore(i));
+      if (proposed) accepted = proposed;
     }
   }
   // O que nós já confirmamos ("Scheduled Friday at 9:30am") também é dia escolhido.
   if (!accepted) {
     for (const o of outs) {
-      const m = o.match(/\b(?:scheduled|have you down for)\s+([^.?!]+)/i);
+      const m = o.match(/\b(?:scheduled|have you down for)\s+(?:for\s+)?([^.?!]+)/i);
       const conf = m ? extractSlots(m[1]).filter((x) => x.time) : [];
       if (conf[0]) accepted = conf[0];
     }
+  }
+  // Ela disse só o dia ("Sat is good") e nós tínhamos proposto esse dia com hora: vale a nossa hora.
+  for (const slot of byDay.values()) {
+    if (slot.time) continue;
+    for (let i = outs.length - 1; i >= 0; i -= 1) {
+      const same = extractSlots(outs[i]).find((x) => x.day === slot.day && x.time);
+      if (same) {
+        slot.time = same.time;
+        if (same.date) slot.date = same.date;
+        break;
+      }
+    }
+  }
+  if (accepted) {
+    const a: ChosenSlot = accepted;
+    const sameDay = byDay.get(a.day);
+    if (sameDay && !sameDay.time) byDay.delete(a.day);
   }
   let slots = [...byDay.values()];
   if (accepted) slots = [accepted, ...slots.filter((s) => s.day !== accepted!.day)];
@@ -580,7 +640,7 @@ export function applySchedulingGuard(
     // Já confirmamos esse horário antes: não repete a confirmação, a conversa é da Dany.
     const label = slotLabel(st.slots[0]).toLowerCase();
     if (outbound.some((m) => /\bscheduled\b|\bhave you down\b/i.test(m) && m.toLowerCase().includes(label))) {
-      return toDany(`agenda já confirmada (${st.choiceLabel}): a Dany assume a conversa`);
+      return toDany(`agenda já confirmada (${st.choiceLabel}${st.address ? `, endereço: ${st.address}` : ''}): a Dany assume a conversa, o robô não pergunta mais nada`);
     }
     const en = buildChoiceConfirmation(first, st, false);
     const pt = buildChoiceConfirmation(first, st, true);
@@ -615,4 +675,13 @@ export function applySchedulingGuard(
   // Se o inglês mudou muito, o português (só para a Dany ler) segue a mesma ideia.
   if (en !== replyEn.trim() && !pt) pt = replyPt;
   return { en, pt, needsDany: false, danyReasonPt: '', urgentPt: '' };
+}
+
+/** Nome da cliente pelo nosso cumprimento ("Hi Ennio, this is Dany..."), para conversa sem ficha. */
+export function firstNameFromGreeting(outbound: string[]): string {
+  for (const o of outbound) {
+    const m = (o || '').match(/^\s*(?:[Hh]i|[Hh]ello|[Hh]ey|[Gg]ood (?:morning|afternoon|evening)|[Oo]l[aá]|[Oo]i)[,!\s]+([A-Z][a-zà-ú'-]{1,20})\b/);
+    if (m && !NOT_A_NAME.has(m[1].toLowerCase())) return m[1];
+  }
+  return '';
 }

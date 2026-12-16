@@ -1,3 +1,4 @@
+import { AgentPauseButton } from './AgentPauseButton';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -416,6 +417,7 @@ const MessengerPane: React.FC<{
               : 'Passou de 24 h: responda pelo app do Messenger'}
           </p>
         </div>
+        <AgentPauseButton phone={`fb:${thread.psid}`} />
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-slate-50/60 max-h-[420px]">

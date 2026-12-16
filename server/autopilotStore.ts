@@ -109,6 +109,8 @@ export interface AutopilotItem {
   callAt?: string;
   /** Aviso urgente para a Dany junto com a resposta (cliente escolheu dia e hora, ou impaciente). */
   urgent?: string;
+  /** Dia e hora que a resposta confirmou ("Saturday|Dec 19|9am"). */
+  agreedSlot?: string;
   /** Aviso curto que saiu na hora quando ela escreveu (ISO), o texto e erro se não saiu. */
   ackSentAt?: string;
   ackText?: string;
@@ -150,6 +152,10 @@ export interface AutopilotState {
   emailedOnFail: Record<string, string>;
   /** Último aviso na hora por número (ISO): no máximo 1 a cada 2 h. */
   lastAck: Record<string, string>;
+  /** Dia e hora combinados com a cliente (telefone -> JSON {slot, name, at}). Confere com a Agenda. */
+  agreed: Record<string, string>;
+  /** Já avisei que a Agenda está diferente (telefone -> "AAAA-MM-DD HH:MM" da Agenda). */
+  agreedAlerted: Record<string, string>;
   /** E-mail de cada lead pelo telefone (+1...), guardado a cada sincronização (sobrevive à limpeza dos itens). */
   leadEmails: Record<string, string>;
   /** E-mail automático só vale para SMS que falhou depois disso (ISO). Antes: já tratado na mão. */
@@ -227,6 +233,8 @@ export function emptyState(day: string): AutopilotState {
     emailedOnFail: {},
     leadEmails: {},
     lastAck: {},
+    agreed: {},
+    agreedAlerted: {},
     emailOnFailSince: null,
     autoFirstSince: null,
     items: {},
@@ -299,6 +307,8 @@ export function normalizeState(raw: unknown, day: string): AutopilotState {
   state.emailedOnFail = asStringMap(r.emailedOnFail);
   state.leadEmails = asStringMap(r.leadEmails);
   state.lastAck = asStringMap(r.lastAck);
+  state.agreed = asStringMap(r.agreed);
+  state.agreedAlerted = asStringMap(r.agreedAlerted);
   state.autoFirstSince = typeof r.autoFirstSince === 'string' && !Number.isNaN(Date.parse(r.autoFirstSince)) ? r.autoFirstSince : null;
   state.emailOnFailSince = typeof r.emailOnFailSince === 'string' && !Number.isNaN(Date.parse(r.emailOnFailSince)) ? r.emailOnFailSince : null;
   const items = asRecord(r.items);

@@ -64,7 +64,8 @@ test('servidor monta a mesma 1ª mensagem com preço, brinde, origem e STOP', as
   assert.match(o.textEn, /Facebook ad/);
   assert.match(o.textEn, /3-bedroom/);
   assert.match(o.textEn, /\$\d+/);
-  assert.match(o.textEn, /fridge/);
+  assert.match(o.textEn, /first regular cleaning includes the inside of your oven/);
+  assert.doesNotMatch(o.textEn, /fridge/);
   assert.match(o.textEn, /Reply STOP to opt out\.$/);
   assert.equal(o.noPrice, false);
   assert.equal(o.warning, '');

@@ -2755,6 +2755,7 @@ export default function App() {
               leads={history}
               config={config}
               onUpdateLead={handleUpdateNegotiationLead}
+              onCreateLead={handleCreateQuickLead}
               onOpenLead={(leadId) => {
                 setSelectedNegotiationLeadId(leadId);
                 setActiveTab('negociacao');

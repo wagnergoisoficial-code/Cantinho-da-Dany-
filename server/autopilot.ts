@@ -21,6 +21,8 @@ import {
   sendBlockReason,
   buildAckText,
   ackNotWanted,
+  wantsHuman,
+  WANTS_HUMAN_REASON,
   ACK_MIN_GAP_MS,
   type AutoDecision,
   type AutoThread,
@@ -33,6 +35,8 @@ import {
 } from './autopilotStore.ts';
 import { supersedeContactedFirsts } from './autopilotFirst.ts';
 import { emailFooterProblem } from './emailRules.ts';
+import { decodeSlot, findAgendaMismatch, type CalendarEventLike } from './agendaCheck.ts';
+import { firstNameFromGreeting } from './schedulingGuard.ts';
 
 export const DEFAULT_AUTO_SEND_DELAY_MS = 2 * 60_000;
 
@@ -99,6 +103,8 @@ export interface DraftResult {
   danyReason: string;
   /** A resposta sai, mas a Dany recebe aviso urgente (ex.: cliente escolheu dia e hora). */
   urgentPt?: string;
+  /** Dia e hora que a resposta confirma ("Saturday|Dec 19|9am"), para conferir com a Agenda. */
+  agreedSlot?: string;
 }
 
 export interface AutopilotDeps {
@@ -117,6 +123,8 @@ export interface AutopilotDeps {
   emailFor?: (phone: string, state: AutopilotState) => Promise<string>;
   /** Envia e-mail pelo Gmail da empresa (rodapé já incluso). */
   sendEmail?: (to: string, smsText: string, footer: string) => Promise<{ id: string }>;
+  /** Eventos da Agenda (próximos dias) para conferir a hora combinada. Opcional. */
+  loadCalendarEvents?: () => Promise<CalendarEventLike[] | null>;
   now?: () => Date;
   dayOf: (date: Date) => string;
 }
@@ -216,11 +224,18 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
     ...deps,
     sendSms: async (to, text) => {
       if (isBlocked(to) || isDanyOnlyName(text)) throw new Error('cliente só da Dany: o robô não envia');
+      // Botão "Pausar agente" da conversa (ou "Eu assumo"): nada sai para este número.
+      if (isTakenOver(await deps.store.read(day), to, now)) throw new Error('agente pausado nesta conversa');
       return rawSendSms(to, text);
     },
     placeCall: rawPlaceCall
       ? async (item) => {
           if (isBlocked(item.phone) || isDanyOnlyName(item.leadName)) throw new Error('cliente só da Dany: a IA não liga');
+          if (isTakenOver(await deps.store.read(day), item.phone, now)) throw new Error('agente pausado nesta conversa: a IA não liga');
+          const t = allThreads.find((x) => x.phone === item.phone);
+          if (t && t.messages.some((m) => m.direction === 'in' && wantsHuman(m.body))) {
+            throw new Error('a cliente pediu pessoa, não IA: a IA não liga');
+          }
           return rawPlaceCall(item);
         }
       : undefined,
@@ -287,7 +302,12 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
     };
     if (decision.kind === 'reply' || decision.kind === 'handoff' || decision.kind === 'call_request') inboundIds.add(base.id);
     try {
-      base.leadName = (thread.name || (await deps.leadNameFor(thread.phone))).slice(0, 80);
+      base.leadName = (
+        thread.name ||
+        (await deps.leadNameFor(thread.phone)) ||
+        // Conversa sem ficha (caso Ennio): o nome do nosso cumprimento "Hi Ennio, ...".
+        firstNameFromGreeting(thread.messages.filter((m) => m.direction === 'out').map((m) => m.body))
+      ).slice(0, 80);
     } catch {
       base.leadName = '';
     }
@@ -333,6 +353,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       newItems.push({
         ...base,
         ...(urgent ? { urgent, reasons: [urgent, ...base.reasons] } : {}),
+        ...(urgent && draft.agreedSlot ? { agreedSlot: draft.agreedSlot.slice(0, 80) } : {}),
         status: 'draft',
         draftEn: draft.replyEn.slice(0, 1200),
         draftPt: draft.replyPt.slice(0, 1500),
@@ -374,6 +395,11 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       }
       s.items[item.id] = item;
       stored.push(item);
+      // Pediu pessoa / não quer IA: o robô sai desta conversa por 30 dias (igual "Eu assumo").
+      // Agenda já confirmada (dia, hora e endereço): não pergunta mais nada, sem seguimento por 30 dias.
+      if (item.reasons.includes(WANTS_HUMAN_REASON) || item.reasons.some((r) => /agenda já confirmada/.test(r))) {
+        s.takeover[item.phone] = new Date(now.getTime() + 30 * 24 * 60 * 60_000).toISOString();
+      }
       if (item.status === 'draft') s.stats.drafted += 1;
       // Cliente marcou dia/hora ou está impaciente: a Dany fica sabendo na hora.
       if (item.status === 'draft' && item.urgent) alerts.push(item);
@@ -639,6 +665,8 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
             // Agenda confirmada (ou cliente impaciente): daqui para frente quem fala é a Dany.
             // O robô fica 7 dias sem mexer nesta conversa (igual ao botão "Eu assumo").
             if (it.urgent) s.takeover[it.phone] = new Date(now.getTime() + 7 * 24 * 60 * 60_000).toISOString();
+            // Guarda o dia e a hora combinados para conferir com a Agenda.
+            if (it.agreedSlot) s.agreed[it.phone] = JSON.stringify({ slot: it.agreedSlot, name: it.leadName, at: now.toISOString() });
           }
           s.stats.autoSent += 1;
           s.stats.perContact[item.phone] = (s.stats.perContact[item.phone] || 0) + 1;
@@ -729,6 +757,15 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
     result.emailsSent = (result.emailsSent || 0) + sentNow;
   }
 
+  // ---------- 2c) Agenda com hora diferente da combinada: avisa o dono (uma vez por diferença) ----------
+  if (deps.loadCalendarEvents) {
+    try {
+      await checkAgreedAgenda(deps, day, now);
+    } catch {
+      result.errors += 1;
+    }
+  }
+
   // ---------- 3) limpeza e resumo ----------
   await deps.store.update(day, (s) => {
     for (const it of Object.values(s.items)) {
@@ -743,4 +780,40 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
   });
 
   return result;
+}
+
+/** Confere a Agenda contra o dia e a hora que a conversa confirmou (caso Ennio: 9h combinado, Agenda 08:30). */
+export async function checkAgreedAgenda(deps: AutopilotDeps, day: string, now: Date): Promise<number> {
+  if (!deps.loadCalendarEvents) return 0;
+  const state = await deps.store.read(day);
+  const entries = Object.entries(state.agreed);
+  if (entries.length === 0) return 0;
+  const events = await deps.loadCalendarEvents();
+  if (!events) return 0;
+  let alerted = 0;
+  for (const [phone, raw] of entries) {
+    let rec: { slot?: string; name?: string; at?: string } = {};
+    try {
+      rec = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const slot = decodeSlot(rec.slot || '');
+    const at = new Date(rec.at || '');
+    if (!slot || Number.isNaN(at.getTime())) continue;
+    if (now.getTime() - at.getTime() > 21 * 24 * 60 * 60_000) continue;
+    const miss = findAgendaMismatch(events, rec.name || '', slot, at, last4(phone));
+    if (!miss) continue;
+    const mark = `${miss.dateKey} ${miss.calendar}`;
+    if (state.agreedAlerted[phone] === mark) continue;
+    await deps.store.update(day, (s) => {
+      s.agreedAlerted[phone] = mark;
+    });
+    const [, mm, dd] = miss.dateKey.split('-');
+    await deps.alertOwners(
+      `Dany Clean Pro: AGENDA DIFERENTE. ${rec.name || `final ${last4(phone)}`} combinou ${dd}/${mm} às ${miss.agreed}, mas a Agenda está às ${miss.calendar}. Corrija a Agenda para ${miss.agreed}.`.slice(0, 300)
+    );
+    alerted += 1;
+  }
+  return alerted;
 }
