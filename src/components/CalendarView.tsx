@@ -25,6 +25,9 @@ import { ClientRemindersPanel } from './ClientRemindersPanel';
 import { LeadQuoteRecord, PotentialHelperRecord } from '../types/pricing';
 import { TeamSchedulePanel } from './TeamSchedulePanel';
 import CartaoRecolhivel from './CartaoRecolhivel';
+import { DayRoutePanel } from './DayRoutePanel';
+import { FixedClientsPanel } from './FixedClientsPanel';
+import { useAgendaRoute } from '../hooks/useAgendaRoute';
 
 interface CalendarViewProps {
   connected: boolean;
@@ -47,6 +50,8 @@ interface CalendarViewProps {
   onOpenSettings: () => void;
   helpers: PotentialHelperRecord[];
   onOpenHelpers: () => void;
+  homeStartAddress: string;
+  appUserEmail: string | null;
 }
 
 type PendingAction =
@@ -83,7 +88,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onOpenSettings,
   helpers,
   onOpenHelpers,
+  homeStartAddress,
+  appUserEmail,
 }) => {
+  const route = useAgendaRoute(appUserEmail);
+  const routeCards = (
+    <>
+      <CartaoRecolhivel id="agenda-rota-dia" titulo="Rota do dia" abertoPorPadrao>
+        <DayRoutePanel
+          route={route}
+          events={connected ? events : []}
+          homeAddress={homeStartAddress}
+          onOpenSettings={onOpenSettings}
+        />
+      </CartaoRecolhivel>
+      <CartaoRecolhivel
+        id="agenda-clientes-fixas"
+        titulo="Clientes fixas"
+        resumo={`${route.fixedClients.filter((c) => c.active).length} ativas`}
+      >
+        <FixedClientsPanel route={route} />
+      </CartaoRecolhivel>
+    </>
+  );
   const [summary, setSummary] = useState('');
   const [date, setDate] = useState(() => getLocalDateString());
   const [startTime, setStartTime] = useState('09:00');
@@ -163,6 +190,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   if (!connected) {
     return (
+      <div className="space-y-4 sm:space-y-6">
+      {routeCards}
       <CartaoRecolhivel id="agenda-conectar" titulo="Conectar Google Calendar" abertoPorPadrao>
       <section className="bg-white border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-2xl p-6 sm:p-8 max-w-2xl mx-auto space-y-5">
         <div className="flex items-start gap-3">
@@ -233,6 +262,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       </section>
       </CartaoRecolhivel>
+      </div>
     );
   }
 
@@ -313,6 +343,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <span>{successMsg}</span>
         </div>
       )}
+
+      {routeCards}
 
       <CartaoRecolhivel id="agenda-lembretes" titulo="Lembretes de hoje e amanhã">
       <ClientRemindersPanel
