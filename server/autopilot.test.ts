@@ -586,3 +586,26 @@ test('DEBBIE (2026-12-15): ultimato depois de escolher quinta e sexta 10h = conf
   await runAutopilotTick(deps);
   assert.equal(sent.filter((m) => m.to === debbie).length, 1, 'nenhuma mensagem nova para a Debbie');
 });
+
+test('Debbie (203) 527-2817 é só da Dany: o robô não manda nada, nem resposta, nem aviso, nem seguimento', async () => {
+  const debbie = '+12035272817';
+  const t = {
+    phone: debbie,
+    optedOut: false,
+    messages: [
+      out('SX1', 'Friday at 9:30 AM is noted as your request.', '2026-12-16T00:01:00Z'),
+      inn('SX2', 'Its called ReNew Bristol. Its the 1st building.', '2026-12-16T00:01:30Z'),
+    ],
+  };
+  const { deps, store, sent, setClock } = setup([t], '2026-12-16T00:02:00Z');
+  await store.update('2026-12-16', (s) => {
+    s.settings.smsMode = 'auto_delay';
+    s.settings.autoSendDelayMinutes = 0;
+    s.settings.autoAck = true;
+    s.settings.autoFollowUps = true;
+  });
+  await runAutopilotTick(deps);
+  setClock('2026-12-17T15:00:00Z');
+  await runAutopilotTick(deps);
+  assert.equal(sent.length, 0);
+});

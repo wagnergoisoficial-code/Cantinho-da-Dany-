@@ -277,7 +277,8 @@ export function buildAckText(template: string, leadName: string, inBusinessHours
 
 /** Motivos em que o aviso NÃO cabe (ela disse que não quer: não insistir). */
 export function ackNotWanted(reasons: string[]): boolean {
-  return reasons.some((r) => /disse não/i.test(r));
+  // Agenda já confirmada: a Dany assume, sem aviso automático a mais para a cliente.
+  return reasons.some((r) => /disse não|já confirmada|Dany assume/i.test(r));
 }
 
 // ---------- seguimento ----------
