@@ -1481,7 +1481,16 @@ async function copilotReplyHandler(req: Request, res: Response) {
     const sched: SchedulingContext = analyzeConversation(
       [...chronologicalHistory.map((t) => t.clientMessageEn || ''), clientMessage],
       schedOutbound,
-      { houseLabel: typeof body.houseLabel === 'string' ? body.houseLabel : '' }
+      {
+        houseLabel: typeof body.houseLabel === 'string' ? body.houseLabel : '',
+        transcript: [
+          ...chronologicalHistory.flatMap((t) => [
+            { dir: 'in' as const, text: t.clientMessageEn || '' },
+            ...(t.sentReplyEn || '').split('\n').map((x) => ({ dir: 'out' as const, text: x })),
+          ]),
+          { dir: 'in' as const, text: clientMessage },
+        ],
+      }
     );
     const noScheduleClosing = Boolean(sched.choiceLabel) || sched.timesAsked >= 1;
 
@@ -3346,7 +3355,9 @@ async function autopilotDraftFollowUp(thread: AutoThread, decision: AutoDecision
   // Caso Debbie: se ela já escolheu dia e hora, seguimento automático não pergunta de novo: vai para a Dany.
   const sorted = [...thread.messages].sort((a, b) => a.at.localeCompare(b.at));
   const outbound = sorted.filter((m) => m.direction === 'out' && m.body).map((m) => m.body);
-  const sched = analyzeConversation(sorted.filter((m) => m.direction === 'in').map((m) => m.body), outbound);
+  const sched = analyzeConversation(sorted.filter((m) => m.direction === 'in').map((m) => m.body), outbound, {
+    transcript: sorted.map((m) => ({ dir: m.direction, text: m.body })),
+  });
   if (sched.choiceLabel) {
     return {
       replyEn: '',

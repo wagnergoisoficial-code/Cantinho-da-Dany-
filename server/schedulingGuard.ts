@@ -242,8 +242,20 @@ const BATHROOMS = /\b(\d{1,2}(?:\.5)?)\s*(?:-\s*)?(?:bath(?:room)?s?|ba|banheiro
 const ADDRESS =
   /\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s){0,4}(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|blvd|boulevard|way|pl|place|ter|terrace|cir|circle|hwy|highway|pkwy|parkway|trl|trail|sq|square)\b\.?(?:[^\n]{0,40}?\b\d{5}\b)?/i;
 
+/** "Apt. 1-404", "Unit 3B", "Suite 200": também é endereço (prédio sem rua na mesma mensagem). */
+const APARTMENT = /\b(?:apt|apartment|unit|suite|ste)\.?\s*#?\s*[A-Za-z0-9][\w-]{0,8}\b[^\n]{0,60}/i;
+
 /** Lê a conversa toda (mensagens dela e nossas, em ordem) e monta o que já sabemos. */
-export function analyzeConversation(clientMessages: string[], outbound: string[], known: { houseLabel?: string } = {}): ConversationState {
+export interface TranscriptLine {
+  dir: 'in' | 'out';
+  text: string;
+}
+
+export function analyzeConversation(
+  clientMessages: string[],
+  outbound: string[],
+  known: { houseLabel?: string; transcript?: TranscriptLine[] } = {}
+): ConversationState {
   const msgs = clientMessages.map((m) => (m || '').replace(/[’]/g, "'").trim()).filter(Boolean);
   const outs = outbound.map((m) => (m || '').replace(/[’]/g, "'").trim()).filter(Boolean);
   const byDay = new Map<string, ChosenSlot>();
@@ -264,9 +276,33 @@ export function analyzeConversation(clientMessages: string[], outbound: string[]
   // "Yes" logo depois de nós propormos um dia e hora = ela aceitou essa proposta.
   const lastMsg = msgs[msgs.length - 1] || '';
   const lastOut = outs[outs.length - 1] || '';
+  let acceptedNow = false;
   if (AFFIRMATIVE.test(lastMsg) && extractSlots(lastMsg).length === 0) {
     const proposed = extractSlots(lastOut).filter((s) => s.time);
-    if (proposed.length === 1) accepted = proposed[0];
+    if (proposed.length === 1) {
+      accepted = proposed[0];
+      acceptedNow = true;
+    }
+  }
+  // Conversa em ordem (quando temos): "Yes" a uma proposta nossa lá atrás também vale.
+  if (!accepted && known.transcript) {
+    const lines = known.transcript.filter((l) => (l.text || '').trim());
+    for (let i = 1; i < lines.length; i += 1) {
+      const l = lines[i];
+      if (l.dir !== 'in' || !AFFIRMATIVE.test(l.text) || extractSlots(l.text).length > 0) continue;
+      let k = i - 1;
+      while (k >= 0 && lines[k].dir === 'in') k -= 1;
+      const proposed = k >= 0 ? extractSlots(lines[k].text).filter((x) => x.time) : [];
+      if (proposed.length === 1) accepted = proposed[0];
+    }
+  }
+  // O que nós já confirmamos ("Scheduled Friday at 9:30am") também é dia escolhido.
+  if (!accepted) {
+    for (const o of outs) {
+      const m = o.match(/\b(?:scheduled|have you down for)\s+([^.?!]+)/i);
+      const conf = m ? extractSlots(m[1]).filter((x) => x.time) : [];
+      if (conf[0]) accepted = conf[0];
+    }
   }
   let slots = [...byDay.values()];
   if (accepted) slots = [accepted, ...slots.filter((s) => s.day !== accepted!.day)];
@@ -276,7 +312,7 @@ export function analyzeConversation(clientMessages: string[], outbound: string[]
   const house = `${known.houseLabel || ''}\n${allClient}`;
   const bedrooms = (house.match(BEDROOMS) || [])[1] || '';
   const bathrooms = (house.match(BATHROOMS) || [])[1] || '';
-  const address = ((allClient.match(ADDRESS) || [])[0] || '').trim();
+  const address = (((allClient.match(ADDRESS) || allClient.match(APARTMENT) || [])[0]) || '').trim();
 
   const quote = frustrationQuote(lastMsg);
   let trailingQuestions = 0;
@@ -285,15 +321,18 @@ export function analyzeConversation(clientMessages: string[], outbound: string[]
   // Progresso: a última mensagem dela trouxe algo que a anterior ainda não tinha.
   const before = msgs.slice(0, -1).join('\n');
   const progressed =
-    Boolean(accepted) ||
+    acceptedNow ||
     extractSlots(lastMsg).some((s) => !extractSlots(before).some((b) => b.day === s.day && b.time === s.time)) ||
     (BEDROOMS.test(lastMsg) && !BEDROOMS.test(before)) ||
     (BATHROOMS.test(lastMsg) && !BATHROOMS.test(before)) ||
-    (ADDRESS.test(lastMsg) && !ADDRESS.test(before)) ||
+    ((ADDRESS.test(lastMsg) || APARTMENT.test(lastMsg)) && !(ADDRESS.test(before) || APARTMENT.test(before))) ||
     (hasQuestion(lastMsg) && !frustrationQuote(lastMsg));
 
+  // Ela acabou de mandar o endereço depois de escolher dia e hora: é a hora de fechar.
+  const gaveAddressNow = Boolean(ADDRESS.test(lastMsg) || APARTMENT.test(lastMsg));
   const active =
-    Boolean(accepted) ||
+    acceptedNow ||
+    (gaveAddressNow && (byDay.size > 0 || Boolean(accepted))) ||
     extractSlots(lastMsg).length > 0 ||
     findTimes(lastMsg).length > 0 ||
     Boolean(quote) ||
@@ -557,7 +596,8 @@ export function applySchedulingGuard(
   }
 
   // Regras 1 e 6: tira o que repete (pergunta já feita, coisa que já sabemos, preço, "2,000"...).
-  const lockDay = Boolean(st.choiceLabel);
+  // Também trava se a própria resposta já cita dia e hora ("Friday at 9:30 is noted... Is that still the day you prefer?").
+  const lockDay = Boolean(st.choiceLabel) || extractSlots(replyEn).some((x) => x.time);
   let en = removeRepeatedQuestions(replyEn, outbound, lockDay);
   en = splitSentences(en).filter((s) => !asksKnownThing(s, st, first)).join(' ');
   en = removeRepeatedContent(en, outbound, clientMessage);

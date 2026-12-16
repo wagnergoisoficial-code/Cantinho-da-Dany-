@@ -175,3 +175,41 @@ test('marcou antes e agora pergunta outra coisa: responde a pergunta, sem força
   assert.equal(r.en, 'No Ann, you do not need to be home as long as we can get in.');
   assert.equal(r.urgentPt, '');
 });
+
+test('DEBBIE 19:01: depois que ela mandou o endereço, nunca pergunta dia e hora de novo (fecha e passa para a Dany)', () => {
+  // Trecho real (print do Wagner): ela aceitou sexta 9:30, mandou o endereço em Bristol,
+  // e o robô antigo perguntou "Is that still the day and time you prefer so I can confirm availability?".
+  const out = [
+    'I can do Friday at 9:30am. Does that work?',
+    'Perfect, Debbie. Scheduled Friday at 9:30am. Can you send me your address, please?',
+  ];
+  const client = ['Yes', '55 Main St Apt. 1-404 Bristol'];
+  const st = analyzeConversation(client, out);
+  assert.ok(st.address, "endereço guardado na memória");
+  const OLD_ROBOT =
+    'Thanks, Debbie, I got your address for Bristol, Apt. 1-404. Your regular cleaning covers dusting, floors, bathrooms, and kitchen surfaces. Friday at 9:30 AM is noted as your request. Is that still the day and time you prefer so I can confirm availability?';
+  const r = applySchedulingGuard(OLD_ROBOT, '', st, out, 'Debbie', client[1]);
+  assert.ok(!/prefer|day and time/i.test(r.en), r.en);
+  // Já confirmamos sexta 9:30 antes: não repete, a conversa é da Dany.
+  assert.equal(r.needsDany, true);
+
+  // Mesmo se ainda não tivéssemos escrito "Scheduled": endereço chegou = confirma, sem perguntar.
+  const out2 = ['I can do Friday at 9:30am. Does that work?', 'Great. Can you send me your address, please?'];
+  const st2 = analyzeConversation(['Yes', 'Apt. 1-404 Bristol'], out2, {
+    transcript: [
+      { dir: 'out', text: out2[0] },
+      { dir: 'in', text: 'Yes' },
+      { dir: 'out', text: out2[1] },
+      { dir: 'in', text: 'Apt. 1-404 Bristol' },
+    ],
+  });
+  const r2 = applySchedulingGuard(OLD_ROBOT, '', st2, out2, 'Debbie', 'Apt. 1-404 Bristol');
+  assert.equal(r2.en, 'Perfect, Debbie. Scheduled Friday at 9:30am. Dany will text you the confirmation shortly.');
+  assert.ok(r2.urgentPt);
+});
+
+test('resposta que cita dia e hora e ainda pergunta "is that still the day you prefer" perde a pergunta', () => {
+  const st = analyzeConversation(['ok thanks'], ['Hi Ann.']);
+  const r = applySchedulingGuard('Friday at 9:30 AM is noted as your request. Is that still the day and time you prefer so I can confirm availability?', '', st, ['Hi Ann.'], 'Ann', 'ok thanks');
+  assert.ok(!/prefer/i.test(r.en), r.en);
+});
