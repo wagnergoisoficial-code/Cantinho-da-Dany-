@@ -609,3 +609,36 @@ test('Debbie (203) 527-2817 é só da Dany: o robô não manda nada, nem respost
   await runAutopilotTick(deps);
   assert.equal(sent.length, 0);
 });
+
+test('Ennio (Newtown) é só da Dany pelo nome: nada de resposta, aviso, seguimento nem ligação de IA', async () => {
+  const ennio = '+12035550199'; // número de teste; a trava vale pelo nome citado na conversa
+  const t = {
+    phone: ennio,
+    optedOut: false,
+    messages: [
+      out('SE1', "Hi Ennio, this is Dany from Dany Clean Pro. I have an opening Saturday, Dec 19 at 9am. Would you like me to reserve it for you?", '2026-12-16T12:48:00Z'),
+      inn('SE2', 'You said 9 am call me please not AI', '2026-12-16T14:39:00Z'),
+      inn('SE3', '123 Huntingtown rd Newtown conn', '2026-12-16T14:48:00Z'),
+    ],
+  };
+  const { deps, store, sent, setClock } = setup([t], '2026-12-16T14:49:00Z');
+  let calls = 0;
+  deps.placeCall = async () => {
+    calls += 1;
+    return { callId: 'x' };
+  };
+  await store.update('2026-12-16', (s) => {
+    s.settings.smsMode = 'auto_delay';
+    s.settings.autoSendDelayMinutes = 0;
+    s.settings.autoAck = true;
+    s.settings.autoFollowUps = true;
+    s.settings.autoCallOnRequest = true;
+  });
+  await runAutopilotTick(deps);
+  setClock('2026-12-17T15:00:00Z');
+  await runAutopilotTick(deps);
+  setClock('2026-12-19T15:00:00Z');
+  await runAutopilotTick(deps);
+  assert.equal(sent.length, 0);
+  assert.equal(calls, 0);
+});
