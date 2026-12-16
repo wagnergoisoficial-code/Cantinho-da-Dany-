@@ -45,7 +45,7 @@ export function autoSendDelayMs(minutes: number | undefined): number {
  * Números que o robô NUNCA toca (nem resposta, nem aviso, nem seguimento): a Dany fala pessoalmente.
  * Debbie (203) 527-2817: pedido do Wagner em 2026-12-16 ("não responde mais a Debbie").
  */
-export const DANY_ONLY_PHONES = new Set<string>(['+12035272817']);
+export const DANY_ONLY_PHONES = new Set<string>(['+12035272817', '+12039431952']); // Debbie, Ennio (Newtown)
 
 export function isDanyOnlyPhone(phone: string): boolean {
   const digits = (phone || '').replace(/\D/g, '');
