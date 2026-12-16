@@ -53,6 +53,34 @@ export function isDanyOnlyPhone(phone: string): boolean {
   return DANY_ONLY_PHONES.has(e164);
 }
 
+/**
+ * Clientes só da Dany pelo NOME (quando o número não está à mão). Ennio Dinino Sr. (Newtown,
+ * 2026-12-16): Wagner mandou travar até ele liberar. Vale para o nome da conversa (Messenger),
+ * o nome do lead e qualquer mensagem da conversa que cite o nome ("Hi Ennio").
+ */
+export const DANY_ONLY_NAMES: RegExp[] = [/\bennio\b/i];
+
+export function isDanyOnlyName(text: string | null | undefined): boolean {
+  const t = text || '';
+  return Boolean(t) && DANY_ONLY_NAMES.some((rx) => rx.test(t));
+}
+
+/** Números das conversas que são só da Dany (pelo número fixo ou pelo nome citado na conversa). */
+export function danyOnlyPhonesIn(threads: AutoThread[], leadNames: Record<string, string> = {}): Set<string> {
+  const out = new Set<string>();
+  for (const t of threads) {
+    if (
+      isDanyOnlyPhone(t.phone) ||
+      isDanyOnlyName(t.name) ||
+      isDanyOnlyName(leadNames[t.phone]) ||
+      t.messages.some((m) => isDanyOnlyName(m.body))
+    ) {
+      out.add(t.phone);
+    }
+  }
+  return out;
+}
+
 /** No máximo quantas conversas novas o Claude prepara por rodada (custo e tempo). */
 export const MAX_DRAFTS_PER_TICK = 6;
 /** Messenger: a Meta só deixa responder até 24 h depois da última mensagem dela (folga de 1 h). */
@@ -174,14 +202,34 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
   }
 
   // Conversas só da Dany ficam fora da rodada inteira; e nenhum SMS sai para elas, por nenhum caminho.
-  const threads = (await deps.loadThreads(settings)).filter((t) => !isDanyOnlyPhone(t.phone));
+  const allThreads = await deps.loadThreads(settings);
+  const blocked = danyOnlyPhonesIn(allThreads);
+  for (const it of Object.values(state.items)) {
+    if (isDanyOnlyName(it.leadName)) blocked.add(it.phone);
+  }
+  const isBlocked = (phone: string) => isDanyOnlyPhone(phone) || blocked.has(phone);
+  const threads = allThreads.filter((t) => !isBlocked(t.phone));
   const rawSendSms = deps.sendSms;
+  const rawPlaceCall = deps.placeCall;
+  const rawSendEmail = deps.sendEmail;
   deps = {
     ...deps,
     sendSms: async (to, text) => {
-      if (isDanyOnlyPhone(to)) throw new Error('número só da Dany: o robô não envia');
+      if (isBlocked(to) || isDanyOnlyName(text)) throw new Error('cliente só da Dany: o robô não envia');
       return rawSendSms(to, text);
     },
+    placeCall: rawPlaceCall
+      ? async (item) => {
+          if (isBlocked(item.phone) || isDanyOnlyName(item.leadName)) throw new Error('cliente só da Dany: a IA não liga');
+          return rawPlaceCall(item);
+        }
+      : undefined,
+    sendEmail: rawSendEmail
+      ? async (to, smsText, footer) => {
+          if (isDanyOnlyName(smsText)) throw new Error('cliente só da Dany: o robô não manda e-mail');
+          return rawSendEmail(to, smsText, footer);
+        }
+      : undefined,
   };
   result.threads = threads.length;
   const byPhone = new Map(threads.map((t) => [t.phone, t]));
