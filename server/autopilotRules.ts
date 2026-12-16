@@ -60,6 +60,20 @@ const OPT_OUT_PHRASES =
 const CALL_REQUEST =
   /\b((?:can|could|would|will) you (?:please )?(?:call|phone|ring) me|(?:please |pls )?call me|give me a (?:call|ring)|(?:can|could) (?:we|i) (?:talk|speak) (?:on the phone|by phone|over the phone)|rather (?:talk|speak)|prefer (?:a call|to talk|calls?)|phone call|call (?:me )?(?:back|now|later|today|tomorrow)|me liga|pode me ligar|liga pra mim)\b/i;
 
+/**
+ * Cliente pediu pessoa / disse que não quer IA (caso Ennio, 2026-12-16: "call me please not AI").
+ * Vale mais que o pedido de ligação: o robô para, a IA NÃO liga, a Dany assume.
+ */
+const WANTS_HUMAN =
+  /\b(not (?:an? )?(?:ai|a\.i|bot|robot|machine|recording|automated)|no (?:more )?(?:ai|bots?|robots?|automated)|(?:real|actual|live) (?:person|human)|(?:talk|speak|chat)(?:ing)? (?:to|with) (?:a |an )?(?:human|person|real person|someone real|actual person)|(?:want|need) (?:a |an )?(?:human|person)|human please|stop (?:the )?(?:ai|bot|robot)|n[aã]o (?:quero )?(?:ia|rob[oô]|m[aá]quina)|pessoa de verdade|falar com (?:uma )?pessoa)\b/i;
+
+export const WANTS_HUMAN_REASON =
+  'pediu pessoa, não quer IA: o robô parou nesta conversa e a IA não liga. Dany, responda ou ligue você';
+
+export function wantsHuman(body: string): boolean {
+  return WANTS_HUMAN.test(body || '');
+}
+
 const HANDOFF_RULES: { pattern: RegExp; reason: string; assist?: boolean }[] = [
   {
     pattern:
@@ -278,7 +292,7 @@ export function buildAckText(template: string, leadName: string, inBusinessHours
 /** Motivos em que o aviso NÃO cabe (ela disse que não quer: não insistir). */
 export function ackNotWanted(reasons: string[]): boolean {
   // Agenda já confirmada: a Dany assume, sem aviso automático a mais para a cliente.
-  return reasons.some((r) => /disse não|já confirmada|Dany assume/i.test(r));
+  return reasons.some((r) => /disse não|já confirmada|Dany assume|não quer IA/i.test(r));
 }
 
 // ---------- seguimento ----------
@@ -327,6 +341,10 @@ export function decideForThread(thread: AutoThread, now: Date, handledSid: strin
       .filter(Boolean)
       .join('\n');
     const base = { clientText, basedOnSid: last.sid };
+    // Pediu pessoa / não quer IA (agora ou antes nesta conversa): só a Dany, nunca a IA.
+    if (msgs.some((m) => m.direction === 'in' && wantsHuman(m.body))) {
+      return { kind: 'handoff', reasons: [WANTS_HUMAN_REASON], ...base };
+    }
     if (isCallRequest(clientText)) {
       return { kind: 'call_request', reasons: ['a cliente pediu uma ligação'], ...base };
     }
@@ -347,6 +365,9 @@ export function decideForThread(thread: AutoThread, now: Date, handledSid: strin
       basedOnSid: last.sid,
     };
   }
+
+  // Ela pediu pessoa / não quer IA: nenhum seguimento automático.
+  if (msgs.some((m) => m.direction === 'in' && wantsHuman(m.body))) return none(['cliente pediu pessoa: só a Dany']);
 
   // Sequência de mensagens nossas sem resposta.
   const streak: AutoMessage[] = [];

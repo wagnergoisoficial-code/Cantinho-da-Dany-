@@ -2,6 +2,8 @@ import fs from 'fs';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import path from 'path';
+import { cleanOutgoingText, hasInventedNumber } from './server/outgoingGuard.ts';
+import { encodeSlot, type CalendarEventLike } from './server/agendaCheck.ts';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import type { BetaContentBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
@@ -90,7 +92,7 @@ import {
   type AutoDecision,
   type AutoThread,
 } from './server/autopilotRules.ts';
-import { analyzeConversation, applySchedulingGuard, removeRepeatedQuestions, removeRepeatedContent, keepOneQuestion, wrongNameIn, schedulingPromptBlock, type SchedulingContext } from './server/schedulingGuard.ts';
+import { analyzeConversation, applySchedulingGuard, removeRepeatedQuestions, removeRepeatedContent, keepOneQuestion, wrongNameIn, firstNameFromGreeting, schedulingPromptBlock, type SchedulingContext } from './server/schedulingGuard.ts';
 import {
   createAutopilotStore,
   sanitizeSettings as sanitizeAutopilotSettings,
@@ -644,7 +646,7 @@ const OBJECTION_PROMPTS: Record<string, string> = {
 const DEFAULT_COMPANY_FACTS = [
   'Serviços: limpeza residencial recorrente (weekly, every other week, monthly), primeira limpeza, deep cleaning, move-in/move-out (casa vazia), Airbnb entre hóspedes, escritório e pequena loja, pós-obra, organização (sob orçamento). Extras: forno, geladeira e armários por dentro, janelas por dentro, roupa de cama. NÃO fazemos limpeza industrial.',
   'A limpeza regular inclui: tirar pó, aspirar e passar pano no chão, banheiros (vaso, pia, box, espelho), cozinha (bancada, pia, fogão por cima, eletrodomésticos por fora), micro-ondas por dentro, arrumar camas e tirar o lixo.',
-  'Políticas: pagamento no dia, depois da limpeza, por Zelle, Venmo ou dinheiro. Cancelamento ou reagendamento sem custo com 3 dias de antecedência; cancelamento com menos de 3 dias tem taxa de $60. Levamos produtos e equipamentos. Pets sem problema (não recolhemos fezes). Aceitamos chave ou código da porta. Avisamos ao chegar e ao terminar. Mais de 2.000 limpezas em Connecticut.',
+  'Políticas: pagamento no dia, depois da limpeza, por Zelle, Venmo ou dinheiro. Cancelamento ou reagendamento sem custo com 3 dias de antecedência; cancelamento com menos de 3 dias tem taxa de $60. Levamos produtos e equipamentos. Pets sem problema (não recolhemos fezes). Aceitamos chave ou código da porta. Avisamos ao chegar e ao terminar.',
 ].join('\n');
 
 function buildFollowUpStepPrompt(
@@ -711,7 +713,8 @@ function buildValueArgumentsInstruction(
     'ARGUMENTOS DE VALOR PERMITIDOS (escolha EXATAMENTE UM por mensagem, que seja diferente dos já usados no histórico acima):',
     '1) O que a limpeza regular inclui (ex.: dusting, floors, bathrooms, and kitchen surfaces, em texto corrido).',
     cityOption,
-    '3) Mais de 2.000 limpezas em Connecticut (ex.: we\'ve completed over 2,000 cleanings in Connecticut).',
+    '3) Levamos todos os produtos e equipamentos (ex.: we bring all the supplies and equipment).',
+    'PROIBIDO citar número de limpezas, casas, clientes ou avaliações (ex.: "over 2,000 cleanings"): não é dado confirmado.',
   ].join('\n');
 }
 
@@ -813,7 +816,7 @@ function sanitizeCompanyFactsForPrompt(rawFacts: string): string {
     .map((s) => s.trim())
     .filter(Boolean);
   const kept = sentences.filter(
-    (s) => !/\b24\s*h(?:oras?|ours?)?\b/i.test(s) && !matchesUnapprovedPromise(s)
+    (s) => !/\b24\s*h(?:oras?|ours?)?\b/i.test(s) && !matchesUnapprovedPromise(s) && !hasInventedNumber(s)
   );
   return (kept.join(' ').trim() || DEFAULT_COMPANY_FACTS)
     .replace(/[ \t]{2,}/g, ' ')
@@ -1614,7 +1617,7 @@ async function copilotReplyHandler(req: Request, res: Response) {
       '',
       'COMO RESPONDER (quando needsDaniConfirmation = false, TODA MENSAGEM NESTA ORDEM EXATA):',
       `a) Primeiro, responda à pergunta da cliente em UMA ÚNICA frase focada estritamente no serviço específico deste lead ou solicitado por ela (${body.serviceType || 'limpeza residencial recorrente'} para a casa dela). REMOVA e PROÍBA qualquer listagem de serviços ou extras não solicitados (não cite outros tipos de limpeza, Airbnb, escritório, loja, pós-obra, organização ou extras que ela não pediu).`,
-      'b) Em seguida, insira EXATAMENTE UM argumento de valor ligado a ela dentre as opções permitidas acima (o que a limpeza regular inclui, prova na cidade se disponível ou mais de 2.000 limpezas em Connecticut), SEM repetir argumento já usado com este mesmo lead e SEM prometer voltar sem cobrar ou inventar garantias.',
+      'b) Em seguida, insira EXATAMENTE UM argumento de valor ligado a ela dentre as opções permitidas acima (o que a limpeza regular inclui, prova na cidade se disponível ou que levamos produtos e equipamentos; NUNCA número de limpezas ou clientes), SEM repetir argumento já usado com este mesmo lead e SEM prometer voltar sem cobrar ou inventar garantias.',
       closingInstruction,
       '',
       'REGRAS ADICIONAIS:',
@@ -1804,7 +1807,14 @@ async function copilotReplyHandler(req: Request, res: Response) {
     if (!isNonClientClosure) {
       const guard = applySchedulingGuard(finalReplyEn, finalReplyPt, sched, schedOutbound, firstName, clientMessage);
       urgentDanyPt = guard.urgentPt;
-      if (guard.needsDany && !needsDaniConfirmation) {
+      if (guard.urgentPt && guard.en && !guard.needsDany) {
+        // Ela aceitou/escolheu dia e hora: confirma direto, mesmo que a IA quisesse passar para a Dany
+        // (caso Ennio: "Yes" à proposta de sábado 9h virou "a Dany responde logo").
+        needsDaniConfirmation = false;
+        confirmWithDaniReasonPt = '';
+        finalReplyEn = guard.en;
+        finalReplyPt = guard.pt;
+      } else if (guard.needsDany && !needsDaniConfirmation) {
         needsDaniConfirmation = true;
         confirmWithDaniReasonPt = guard.danyReasonPt;
         finalReplyEn = '';
@@ -1834,11 +1844,15 @@ async function copilotReplyHandler(req: Request, res: Response) {
       identifiedObjection: detectedObj,
       recommendedStrategyPt: safeStrategyPt,
       nextMoveHintPt: safeNextMoveHintPt,
-      replyEnglish: humanizeClientText(finalReplyEn, false),
-      replyPortuguese: humanizeClientText(finalReplyPt, true),
+      replyEnglish: cleanOutgoingText(humanizeClientText(finalReplyEn, false)),
+      replyPortuguese: cleanOutgoingText(humanizeClientText(finalReplyPt, true)),
       // A resposta sai, mas a Dany precisa fechar a agenda agora (aviso urgente).
       urgentDanyPt,
       scheduleChoice: sched.choiceLabel,
+      scheduleSlot:
+        sched.hasDayAndTime && sched.slots[0]
+          ? encodeSlot({ day: sched.slots[0].day, date: sched.slots[0].date || '', time: sched.slots[0].time })
+          : '',
     });
   } catch (err) {
     console.error('Erro no Copiloto:', err);
@@ -2102,7 +2116,7 @@ app.post('/api/sms/first-message', requireApiAuth, async (req, res) => {
         error: 'O Claude não conseguiu escrever uma primeira mensagem segura agora. Escreva você mesmo ou tente de novo.',
       });
     }
-    return res.json({ replyEnglish: english, replyPortuguese: portuguese });
+    return res.json({ replyEnglish: cleanOutgoingText(english), replyPortuguese: cleanOutgoingText(portuguese) });
   } catch (err) {
     console.error('Erro na 1ª mensagem por SMS:', err);
     const claudeErr = claudeErrorToHttp(err);
@@ -3369,7 +3383,7 @@ async function autopilotDraftReply(thread: AutoThread, decision: AutoDecision): 
         channel,
         unknownContact: true,
         clientMessage: decision.clientText,
-        clientName: thread.name || '',
+        clientName: thread.name || firstNameFromGreeting(previousOutbound),
         companyFacts: shared.companyFacts,
         ownerOrders: shared.ownerOrders,
         stage: 'Novo',
@@ -3402,6 +3416,7 @@ async function autopilotDraftReply(thread: AutoThread, decision: AutoDecision): 
   const urgentPt = typeof payload.urgentDanyPt === 'string' ? payload.urgentDanyPt : '';
   return {
     urgentPt,
+    agreedSlot: typeof payload.scheduleSlot === 'string' ? payload.scheduleSlot : '',
     replyEn: blocked ? '' : replyEn,
     replyPt,
     clientTextPt: typeof payload.clientMessagePt === 'string' ? payload.clientMessagePt : '',
@@ -3572,7 +3587,9 @@ async function autopilotPlaceCall(item: AutopilotItem): Promise<{ callId: string
 }
 
 /** Envia pelo canal certo: SMS (+1...) ou Messenger (fb:<psid>). */
-async function sendAutopilotMessage(to: string, text: string): Promise<{ sid: string }> {
+async function sendAutopilotMessage(to: string, rawText: string): Promise<{ sid: string }> {
+  // Última trava: brinde nunca geladeira, nada de número inventado (caso Ennio).
+  const text = cleanOutgoingText(rawText);
   if (!to.startsWith('fb:')) return sendAutopilotSms(to, text);
   const psid = to.slice(3);
   if (!/^\d{5,25}$/.test(psid)) throw new Error('Conversa do Messenger inválida.');
@@ -3624,6 +3641,7 @@ function buildAutopilotDeps(): AutopilotDeps {
     draftFollowUp: autopilotDraftFollowUp,
     sendSms: sendAutopilotMessage,
     placeCall: (item) => autopilotPlaceCall(item),
+    loadCalendarEvents: async () => (await loadQuoteCalendarEvents()) as CalendarEventLike[] | null,
     emailFor: async (phone, state) => {
       const ctx = await getAutopilotContext();
       const fromCtx = ctx.leads[phone]?.body?.leadEmail;
@@ -3638,7 +3656,8 @@ function buildAutopilotDeps(): AutopilotDeps {
       }
       return '';
     },
-    sendEmail: async (to, smsText, footer) => {
+    sendEmail: async (to, rawSmsText, footer) => {
+      const smsText = cleanOutgoingText(rawSmsText);
       const status = await getGmailStatus();
       if (!status.connected) throw new Error('Gmail não conectado.');
       const blocked = blockingSendIssue(smsText);
@@ -3742,6 +3761,50 @@ app.post('/api/autopilot/settings', requireApiAuth, async (req: AuthenticatedReq
   } catch (err) {
     console.error('Atendimento automático: erro ao salvar configurações:', err);
     return res.status(500).json({ error: 'Não consegui salvar.' });
+  }
+});
+
+// Botão "Pausar agente" direto na conversa (caso Ennio): o robô não responde, não segue,
+// não manda aviso e a IA não liga para este número até alguém clicar "Ligar agente" de novo.
+const AGENT_PAUSE_MS = 365 * 24 * 60 * 60_000;
+function contactKeyForPause(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (/^fb:\d{5,25}$/.test(text)) return text;
+  return normalizeUsPhone(text) || '';
+}
+app.get('/api/autopilot/contact-pause', requireApiAuth, async (req, res) => {
+  const key = contactKeyForPause(req.query.phone);
+  if (!key) return res.status(400).json({ error: 'Número inválido.' });
+  const now = new Date();
+  const state = await autopilotStore.read(autopilotDay(now));
+  const until = state.takeover[key] || '';
+  const paused = Boolean(until) && Date.parse(until) > now.getTime();
+  return res.json({ ok: true, phone: key, paused, until: paused ? until : null, stopped: Boolean(state.stopped[key]) });
+});
+app.post('/api/autopilot/contact-pause', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  const key = contactKeyForPause((req.body || {}).phone);
+  const paused = (req.body || {}).paused === true;
+  if (!key) return res.status(400).json({ error: 'Número inválido.' });
+  const now = new Date();
+  try {
+    await autopilotStore.update(autopilotDay(now), (s) => {
+      if (paused) {
+        s.takeover[key] = new Date(now.getTime() + AGENT_PAUSE_MS).toISOString();
+        for (const it of Object.values(s.items)) {
+          if (it.phone === key && (it.status === 'draft' || it.status === 'needs_dany')) {
+            it.status = 'resolved';
+            it.updatedAt = now.toISOString();
+          }
+        }
+      } else {
+        delete s.takeover[key];
+      }
+    });
+    console.log(`Atendimento: agente ${paused ? 'PAUSADO' : 'ligado'} na conversa final ${key.slice(-4)} por ${req.authenticatedUser?.email || '?'}`);
+    return res.json({ ok: true, phone: key, paused });
+  } catch (err) {
+    console.error('Atendimento: erro ao pausar conversa:', err);
+    return res.status(500).json({ error: 'Não consegui pausar. Tente de novo.' });
   }
 });
 

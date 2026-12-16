@@ -10,7 +10,7 @@ import {
 import { savePromotions, usePromotions } from '../utils/promotionsClient';
 
 const TYPE_LABELS: Record<PromotionType, string> = {
-  brinde: 'Brinde (ex.: geladeira por dentro)',
+  brinde: 'Brinde (ex.: forno por dentro)',
   percent: 'Desconto em %',
   dollar_off: 'Valor em $ off',
 };
@@ -231,7 +231,7 @@ export const PromotionsSettings: React.FC = () => {
                     <input
                       type="text"
                       value={promo.giftEn}
-                      placeholder="the inside of your fridge"
+                      placeholder="the inside of your oven"
                       onChange={(e) => update(index, { giftEn: e.target.value })}
                       className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
                     />
@@ -241,7 +241,7 @@ export const PromotionsSettings: React.FC = () => {
                     <input
                       type="text"
                       value={promo.giftPt}
-                      placeholder="a geladeira por dentro"
+                      placeholder="o forno por dentro"
                       onChange={(e) => update(index, { giftPt: e.target.value })}
                       className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
                     />
@@ -316,7 +316,7 @@ export const PromotionsSettings: React.FC = () => {
         )}
         {error && <span className="text-sm text-red-600">{error}</span>}
         {state.isDefault && !dirty && (
-          <span className="text-xs text-slate-500">Usando o padrão (geladeira por dentro). Salve para guardar na nuvem.</span>
+          <span className="text-xs text-slate-500">Usando o padrão (forno por dentro na primeira limpeza regular; geladeira nunca). Salve para guardar na nuvem.</span>
         )}
       </div>
     </section>

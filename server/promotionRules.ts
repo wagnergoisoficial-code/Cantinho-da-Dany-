@@ -39,23 +39,44 @@ export interface PromotionConfig {
 
 export const MAX_PROMOTIONS = 10;
 
-/** Mantém o comportamento de antes (brinde da geladeira para leads de 08/12/2026 em diante). */
+/**
+ * Brinde oficial (ordem do Wagner, 2026-12-16): a limpeza do interior do FORNO na primeira
+ * limpeza regular. NUNCA geladeira.
+ */
+export const OVEN_GIFT_EN = 'the inside of your oven';
+export const OVEN_GIFT_PT = 'o forno por dentro';
+
 export const DEFAULT_PROMOTIONS: PromotionConfig[] = [
   {
-    id: 'geladeira-por-dentro',
-    name: 'Geladeira por dentro',
+    id: 'forno-por-dentro',
+    name: 'Forno por dentro',
     active: true,
     type: 'brinde',
-    giftEn: 'the inside of your fridge',
-    giftPt: 'a geladeira por dentro',
+    giftEn: OVEN_GIFT_EN,
+    giftPt: OVEN_GIFT_PT,
     percent: 0,
     amountOff: 0,
     firstCleaningOnly: true,
     leadsFrom: '2026-12-08',
     expiresAt: '',
-    skipIfExtra: 'geladeira',
+    skipIfExtra: 'forno',
   },
 ];
+
+const FRIDGE_RE = /\b(fridge|refrigerator|freezer|geladeira|refrigerador|freezer)\b/i;
+
+/** Brinde de geladeira (salvo antes ou digitado) vira o forno. Nunca geladeira. */
+export function forceOvenGift(promo: PromotionConfig): PromotionConfig {
+  if (promo.type !== 'brinde') return promo;
+  if (!FRIDGE_RE.test(`${promo.giftEn} ${promo.giftPt} ${promo.name}`)) return promo;
+  return {
+    ...promo,
+    name: FRIDGE_RE.test(promo.name) ? 'Forno por dentro' : promo.name,
+    giftEn: OVEN_GIFT_EN,
+    giftPt: OVEN_GIFT_PT,
+    skipIfExtra: 'forno',
+  };
+}
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -111,7 +132,7 @@ export function sanitizePromotions(raw: unknown): PromotionConfig[] {
           : '',
     };
     ids.add(promo.id);
-    out.push(promo);
+    out.push(forceOvenGift(promo));
     if (out.length >= MAX_PROMOTIONS) break;
   }
   return out;
@@ -207,7 +228,11 @@ export function promotionAlreadyMentioned(promo: PromotionConfig, previousMessag
 }
 
 function describeOfferPt(promo: PromotionConfig): string {
-  const scope = promo.firstCleaningOnly ? 'na PRIMEIRA limpeza' : 'na limpeza';
+  const scope = promo.firstCleaningOnly
+    ? promo.type === 'brinde'
+      ? 'na PRIMEIRA LIMPEZA REGULAR'
+      : 'na PRIMEIRA limpeza'
+    : 'na limpeza';
   if (promo.type === 'brinde') return `${scope} a gente faz ${promo.giftPt} de presente (brinde, NÃO é desconto)`;
   if (promo.type === 'percent') return `${promo.percent}% de desconto ${scope}`;
   return `$${promo.amountOff} off ${scope}`;
@@ -215,7 +240,10 @@ function describeOfferPt(promo: PromotionConfig): string {
 
 function exampleEn(promo: PromotionConfig, finalPrice: number | null): string {
   const first = promo.firstCleaningOnly ? 'your first cleaning' : 'your cleaning';
-  if (promo.type === 'brinde') return `"Plus, ${first} includes ${promo.giftEn} as a gift."`;
+  if (promo.type === 'brinde') {
+    const firstRegular = promo.firstCleaningOnly ? 'your first regular cleaning' : 'your cleaning';
+    return `"Plus, ${firstRegular} includes ${promo.giftEn} as a gift."`;
+  }
   if (finalPrice !== null) return `"With our ${promo.name} offer, ${first} comes to $${finalPrice}."`;
   return promo.type === 'percent'
     ? `"With our ${promo.name} offer, ${first} is ${promo.percent}% off."`
@@ -255,12 +283,13 @@ export function promotionSentence(
   options: { finalPrimary: number | null; singleVisit: boolean }
 ): { en: string; pt: string } {
   if (!promo) return { en: '', pt: '' };
-  const firstEn = promo.firstCleaningOnly && !options.singleVisit ? 'the first one' : 'it';
-  const firstPt = promo.firstCleaningOnly && !options.singleVisit ? 'Na primeira limpeza' : 'Na limpeza';
   if (promo.type === 'brinde') {
+    const regular = promo.firstCleaningOnly && !options.singleVisit;
     return {
-      en: ` Plus, ${firstEn} includes ${promo.giftEn} as a gift.`,
-      pt: ` ${firstPt} ${promo.giftPt} vai de presente.`,
+      en: regular
+        ? ` Plus, your first regular cleaning includes ${promo.giftEn} as a gift.`
+        : ` Plus, it includes ${promo.giftEn} as a gift.`,
+      pt: regular ? ` Na primeira limpeza regular, ${promo.giftPt} vai de presente.` : ` Na limpeza, ${promo.giftPt} vai de presente.`,
     };
   }
   const finalPrice = discountedPrice(promo, options.finalPrimary);

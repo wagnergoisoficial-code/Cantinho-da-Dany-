@@ -12,20 +12,20 @@ import {
   type PromotionConfig,
 } from './promotionRules.ts';
 
-const fridge = DEFAULT_PROMOTIONS[0];
+const fridge = DEFAULT_PROMOTIONS[0]; // hoje o padrão é o FORNO (nome antigo da variável mantido)
 const now = new Date('2026-12-09T18:00:00Z');
 
-test('padrão mantém o brinde da geladeira de antes', () => {
+test('padrão é o forno por dentro na primeira limpeza regular (nunca geladeira)', () => {
   assert.equal(pickPromotionForLead(DEFAULT_PROMOTIONS, { leadCreatedAt: '2026-12-08T06:00:00Z', now })?.id, fridge.id);
   assert.equal(pickPromotionForLead(DEFAULT_PROMOTIONS, { leadCreatedAt: '2026-12-07T23:00:00Z', now }), null, 'lead antes de 08/12 (CT) não ganha');
   assert.equal(pickPromotionForLead(DEFAULT_PROMOTIONS, { leadCreatedAt: null, now })?.id, fridge.id, 'lead digitado agora ganha');
   const s = promotionSentence(fridge, { finalPrimary: 200, singleVisit: false });
-  assert.equal(s.en, ' Plus, the first one includes the inside of your fridge as a gift.');
-  assert.equal(promotionSentence(fridge, { finalPrimary: 200, singleVisit: true }).en, ' Plus, it includes the inside of your fridge as a gift.');
+  assert.equal(s.en, ' Plus, your first regular cleaning includes the inside of your oven as a gift.');
+  assert.equal(promotionSentence(fridge, { finalPrimary: 200, singleVisit: true }).en, ' Plus, it includes the inside of your oven as a gift.');
 });
 
-test('geladeira cobrada como extra, move-in/out ou visita avulsa não ganha brinde', () => {
-  assert.equal(pickPromotionForLead(DEFAULT_PROMOTIONS, { now, extrasIncluded: ['geladeira'] }), null);
+test('forno cobrado como extra, move-in/out ou visita avulsa não ganha brinde', () => {
+  assert.equal(pickPromotionForLead(DEFAULT_PROMOTIONS, { now, extrasIncluded: ['forno'] }), null);
   assert.equal(pickPromotionForLead(DEFAULT_PROMOTIONS, { now, isSingleTask: true }), null);
 });
 
@@ -52,7 +52,7 @@ test('sem promoção a regra proíbe brinde e desconto', () => {
 });
 
 test('não repete promoção já citada', () => {
-  assert.equal(promotionAlreadyMentioned(fridge, ['Your first cleaning includes the inside of your fridge as a gift.']), true);
+  assert.equal(promotionAlreadyMentioned(fridge, ['Your first regular cleaning includes the inside of your oven as a gift.']), true);
   assert.equal(promotionAlreadyMentioned(fridge, ['Your first cleaning is $200.']), false);
   const rule = buildPromotionRule(fridge, { priceAlreadySent: true, alreadyMentioned: true });
   assert.match(rule, /não repita/);
@@ -66,4 +66,15 @@ test('sanitize limpa entrada ruim', () => {
   assert.equal(out[0].leadsFrom, '');
   assert.equal(out[0].percent, 0);
   assert.equal(sanitizePromotions('nada').length, 0);
+});
+
+test('Ennio: brinde de geladeira salvo vira forno (nunca geladeira)', () => {
+  const [p] = sanitizePromotions([
+    { id: 'g', name: 'Geladeira por dentro', active: true, type: 'brinde', giftEn: 'the inside of your fridge', giftPt: 'a geladeira por dentro', skipIfExtra: 'geladeira' },
+  ]);
+  assert.equal(p.giftEn, 'the inside of your oven');
+  assert.equal(p.giftPt, 'o forno por dentro');
+  assert.equal(p.name, 'Forno por dentro');
+  assert.equal(p.skipIfExtra, 'forno');
+  assert.doesNotMatch(promotionSentence(p, { finalPrimary: 190, singleVisit: false }).en, /fridge/);
 });

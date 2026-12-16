@@ -21,7 +21,7 @@ var DEFAULT_CITY_FIXED_DAYS = [
 var DEFAULT_COMPANY_FACTS = [
   "Servi\xE7os: limpeza residencial recorrente (weekly, every other week, monthly), primeira limpeza, deep cleaning, move-in/move-out (casa vazia), Airbnb entre h\xF3spedes, escrit\xF3rio e pequena loja, p\xF3s-obra, organiza\xE7\xE3o (sob or\xE7amento). Extras: forno, geladeira e arm\xE1rios por dentro, janelas por dentro, roupa de cama. N\xC3O fazemos limpeza industrial.",
   "A limpeza regular inclui: tirar p\xF3, aspirar e passar pano no ch\xE3o, banheiros (vaso, pia, box, espelho), cozinha (bancada, pia, fog\xE3o por cima, eletrodom\xE9sticos por fora), micro-ondas por dentro, arrumar camas e tirar o lixo.",
-  "Pol\xEDticas: pagamento no dia, depois da limpeza, por Zelle, Venmo ou dinheiro. Cancelamento ou reagendamento sem custo com 3 dias de anteced\xEAncia; cancelamento com menos de 3 dias tem taxa de $60. Levamos produtos e equipamentos. Pets sem problema (n\xE3o recolhemos fezes). Aceitamos chave ou c\xF3digo da porta. Avisamos ao chegar e ao terminar. Mais de 2.000 limpezas em Connecticut."
+  "Pol\xEDticas: pagamento no dia, depois da limpeza, por Zelle, Venmo ou dinheiro. Cancelamento ou reagendamento sem custo com 3 dias de anteced\xEAncia; cancelamento com menos de 3 dias tem taxa de $60. Levamos produtos e equipamentos. Pets sem problema (n\xE3o recolhemos fezes). Aceitamos chave ou c\xF3digo da porta. Avisamos ao chegar e ao terminar."
 ].join("\n");
 var DEFAULT_PRICING_CONFIG = {
   tiers: [
@@ -1716,20 +1716,22 @@ function applyParsedPayloadToInput(prev, payload, config) {
 }
 
 // server/promotionRules.ts
+var OVEN_GIFT_EN = "the inside of your oven";
+var OVEN_GIFT_PT = "o forno por dentro";
 var DEFAULT_PROMOTIONS = [
   {
-    id: "geladeira-por-dentro",
-    name: "Geladeira por dentro",
+    id: "forno-por-dentro",
+    name: "Forno por dentro",
     active: true,
     type: "brinde",
-    giftEn: "the inside of your fridge",
-    giftPt: "a geladeira por dentro",
+    giftEn: OVEN_GIFT_EN,
+    giftPt: OVEN_GIFT_PT,
     percent: 0,
     amountOff: 0,
     firstCleaningOnly: true,
     leadsFrom: "2026-12-08",
     expiresAt: "",
-    skipIfExtra: "geladeira"
+    skipIfExtra: "forno"
   }
 ];
 var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -1782,12 +1784,11 @@ function discountedPrice(promo, price) {
 }
 function promotionSentence(promo, options) {
   if (!promo) return { en: "", pt: "" };
-  const firstEn = promo.firstCleaningOnly && !options.singleVisit ? "the first one" : "it";
-  const firstPt = promo.firstCleaningOnly && !options.singleVisit ? "Na primeira limpeza" : "Na limpeza";
   if (promo.type === "brinde") {
+    const regular = promo.firstCleaningOnly && !options.singleVisit;
     return {
-      en: ` Plus, ${firstEn} includes ${promo.giftEn} as a gift.`,
-      pt: ` ${firstPt} ${promo.giftPt} vai de presente.`
+      en: regular ? ` Plus, your first regular cleaning includes ${promo.giftEn} as a gift.` : ` Plus, it includes ${promo.giftEn} as a gift.`,
+      pt: regular ? ` Na primeira limpeza regular, ${promo.giftPt} vai de presente.` : ` Na limpeza, ${promo.giftPt} vai de presente.`
     };
   }
   const finalPrice = discountedPrice(promo, options.finalPrimary);

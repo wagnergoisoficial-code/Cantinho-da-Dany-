@@ -1,0 +1,67 @@
+// Última trava de TODA mensagem que o robô manda à cliente (caso Ennio, 2026-12-16).
+//
+// 1. Brinde é o FORNO por dentro na primeira limpeza regular. Nunca geladeira: se a IA (ou
+//    uma configuração antiga) escrever geladeira como presente, vira forno.
+// 2. Nada de número inventado ("over 2,000 cleanings", "500 happy clients"): a frase sai.
+//
+// Puro (sem Node): servidor e testes usam o mesmo código.
+
+const GIFT_WORDS = /\b(gift|free|on us|complimentary|bonus|no (?:extra )?charge|presente|brinde|gr[aá]tis|de gra[cç]a|cortesia)\b/i;
+
+const FRIDGE_EN = /\b(?:the\s+)?(?:inside\s+(?:of\s+)?)?(?:your\s+|the\s+)?(?:fridge|refrigerator)(?:\s+inside)?\b/gi;
+const FRIDGE_PT = /\b(?:a\s+)?(?:limpeza\s+(?:d[ae]\s+)?)?(?:geladeira|refrigerador)(?:\s+por\s+dentro)?\b/gi;
+const FIRST_VISIT_EN = /\bon (?:the|your) first (?:visit|cleaning)\b/gi;
+
+/** Número de "prova" que ninguém confirmou: "over 2,000 cleanings", "500+ happy clients", "milhares de casas". */
+const NOUNS =
+  '(?:cleanings?|cleans|homes|houses|clients?|customers?|families|reviews?|jobs|visits|limpezas?|casas|clientes|fam[ií]lias|avalia[cç](?:[oõ]es|ao|ão))';
+const INVENTED_NUMBER = new RegExp(
+  [
+    // número (não preço) seguido do substantivo em até 3 palavras
+    `(?<![$\\d.,])\\b\\d{1,3}(?:[.,]\\d{3})+\\+?\\s+(?:[a-zà-ú'’-]+\\s+){0,3}${NOUNS}\\b`,
+    `(?<![$\\d.,])\\b\\d{3,}\\+?\\s+(?:[a-zà-ú'’-]+\\s+){0,3}${NOUNS}\\b`,
+    `\\b(?:hundreds|thousands)\\s+of\\s+(?:[a-zà-ú'’-]+\\s+){0,2}${NOUNS}\\b`,
+    `\\b(?:centenas|milhares)\\s+de\\s+(?:[a-zà-ú'’-]+\\s+){0,2}${NOUNS}\\b`,
+  ].join('|'),
+  'i'
+);
+
+function splitSentences(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+(?=\S)/);
+}
+
+export function hasInventedNumber(sentence: string): boolean {
+  return INVENTED_NUMBER.test(sentence || '');
+}
+
+export function mentionsFridgeGift(text: string): boolean {
+  return splitSentences(text || '').some((s) => GIFT_WORDS.test(s) && /\b(fridge|refrigerator|geladeira|refrigerador)\b/i.test(s));
+}
+
+function fixSentence(s: string): string {
+  if (!GIFT_WORDS.test(s)) return s;
+  if (!/\b(fridge|refrigerator|geladeira|refrigerador)\b/i.test(s)) return s;
+  return s
+    .replace(FRIDGE_EN, 'the inside of your oven')
+    .replace(FRIDGE_PT, 'o forno por dentro')
+    .replace(FIRST_VISIT_EN, 'on your first regular cleaning')
+    .replace(/\bna primeira (?:visita|limpeza)(?! regular)\b/gi, 'na primeira limpeza regular');
+}
+
+/** Aplica as duas regras, linha por linha (mantém as quebras de linha da mensagem). */
+export function cleanOutgoingText(text: string): string {
+  if (!text) return text;
+  return text
+    .split('\n')
+    .map((line) =>
+      splitSentences(line)
+        .filter((s) => !hasInventedNumber(s))
+        .map(fixSentence)
+        .join(' ')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trimEnd()
+    )
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
