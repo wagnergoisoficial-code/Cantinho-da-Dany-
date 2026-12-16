@@ -41,6 +41,18 @@ export function autoSendDelayMs(minutes: number | undefined): number {
   // 0 = na hora: sai na mesma rodada em que a resposta fica pronta.
   return Number.isFinite(n) && n >= 0 && n <= 10 ? Math.round(n) * 60_000 : DEFAULT_AUTO_SEND_DELAY_MS;
 }
+/**
+ * Números que o robô NUNCA toca (nem resposta, nem aviso, nem seguimento): a Dany fala pessoalmente.
+ * Debbie (203) 527-2817: pedido do Wagner em 2026-12-16 ("não responde mais a Debbie").
+ */
+export const DANY_ONLY_PHONES = new Set<string>(['+12035272817']);
+
+export function isDanyOnlyPhone(phone: string): boolean {
+  const digits = (phone || '').replace(/\D/g, '');
+  const e164 = digits.length === 10 ? `+1${digits}` : digits.length === 11 && digits.startsWith('1') ? `+${digits}` : phone;
+  return DANY_ONLY_PHONES.has(e164);
+}
+
 /** No máximo quantas conversas novas o Claude prepara por rodada (custo e tempo). */
 export const MAX_DRAFTS_PER_TICK = 6;
 /** Messenger: a Meta só deixa responder até 24 h depois da última mensagem dela (folga de 1 h). */
@@ -161,7 +173,16 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
     return result;
   }
 
-  const threads = await deps.loadThreads(settings);
+  // Conversas só da Dany ficam fora da rodada inteira; e nenhum SMS sai para elas, por nenhum caminho.
+  const threads = (await deps.loadThreads(settings)).filter((t) => !isDanyOnlyPhone(t.phone));
+  const rawSendSms = deps.sendSms;
+  deps = {
+    ...deps,
+    sendSms: async (to, text) => {
+      if (isDanyOnlyPhone(to)) throw new Error('número só da Dany: o robô não envia');
+      return rawSendSms(to, text);
+    },
+  };
   result.threads = threads.length;
   const byPhone = new Map(threads.map((t) => [t.phone, t]));
   // 1ª mensagem de lead novo que perdeu o sentido (já houve SMS com o número).
