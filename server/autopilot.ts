@@ -57,6 +57,8 @@ export interface DraftResult {
   clientTextPt: string;
   needsDany: boolean;
   danyReason: string;
+  /** A resposta sai, mas a Dany recebe aviso urgente (ex.: cliente escolheu dia e hora). */
+  urgentPt?: string;
 }
 
 export interface AutopilotDeps {
@@ -119,6 +121,8 @@ function ownerAlertText(item: AutopilotItem): string {
       ? 'PEDIU LIGAÇÃO'
       : item.kind === 'failed'
       ? 'SMS NÃO CHEGOU'
+      : item.urgent
+      ? 'URGENTE, FECHAR AGENDA'
       : item.status === 'draft'
       ? 'CLIENTE ESCREVEU, RESPOSTA PRONTA'
       : 'PRECISA DE VOCÊ';
@@ -256,8 +260,10 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
         settings.smsMode === 'auto_delay' &&
         (!decision.assist || settings.autoAssist) &&
         (decision.kind === 'reply' || settings.autoFollowUps);
+      const urgent = (draft.urgentPt || '').trim().slice(0, 240);
       newItems.push({
         ...base,
+        ...(urgent ? { urgent, reasons: [urgent, ...base.reasons] } : {}),
         status: 'draft',
         draftEn: draft.replyEn.slice(0, 1200),
         draftPt: draft.replyPt.slice(0, 1500),
@@ -300,6 +306,8 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       s.items[item.id] = item;
       stored.push(item);
       if (item.status === 'draft') s.stats.drafted += 1;
+      // Cliente marcou dia/hora ou está impaciente: a Dany fica sabendo na hora.
+      if (item.status === 'draft' && item.urgent) alerts.push(item);
       if (item.status === 'needs_dany') {
         s.stats.handoffs += 1;
         if (item.kind === 'call_request') s.stats.callRequests += 1;
@@ -559,6 +567,9 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
             it.sentBy = it.scheduledBy && it.scheduledBy !== 'automático' ? `${it.scheduledBy} (agendado)` : 'automático';
             it.sentSid = sent.sid;
             it.updatedAt = new Date().toISOString();
+            // Agenda confirmada (ou cliente impaciente): daqui para frente quem fala é a Dany.
+            // O robô fica 7 dias sem mexer nesta conversa (igual ao botão "Eu assumo").
+            if (it.urgent) s.takeover[it.phone] = new Date(now.getTime() + 7 * 24 * 60 * 60_000).toISOString();
           }
           s.stats.autoSent += 1;
           s.stats.perContact[item.phone] = (s.stats.perContact[item.phone] || 0) + 1;
