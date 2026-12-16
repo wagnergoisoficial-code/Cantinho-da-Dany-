@@ -2704,6 +2704,8 @@ export default function App() {
               onOpenSettings={() => setActiveTab('configuracoes')}
               helpers={helpers}
               onOpenHelpers={handleOpenHelpers}
+              homeStartAddress={config.homeStartAddress}
+              appUserEmail={authStatus.userEmail}
             />
           </ErrorBoundary>
         )}

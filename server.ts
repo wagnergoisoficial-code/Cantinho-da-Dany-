@@ -61,6 +61,8 @@ import {
   type PromotionConfig,
 } from './server/promotionRules.ts';
 import { createPromotionsStore } from './server/promotionsStore.ts';
+import { createAgendaRouteStore } from './server/agendaRouteStore.ts';
+import { VISIT_ACTIONS, cleanId, isDateKey, isHHMM, type VisitAction } from './server/agendaRoute.ts';
 import { runAutopilotTick, type AutopilotDeps, type DraftResult } from './server/autopilot.ts';
 import { applyFirstOffers, sanitizeFirstOffers, withOptOutNotice } from './server/autopilotFirst.ts';
 import { prepareServerFirstMessages, SERVER_FIRST_MAX_AGE_MS } from './server/firstQuoteServer.ts';
@@ -3150,6 +3152,84 @@ app.put('/api/promotions', requireApiAuth, async (req: AuthenticatedRequest, res
   } catch (err) {
     console.error('Erro ao salvar promoções:', err);
     return res.status(500).json({ error: 'Não consegui salvar as promoções agora. Tente de novo.' });
+  }
+});
+
+// Rota do dia na Agenda: clientes fixas e Comecei/Terminei. Nenhuma destas
+// rotas manda mensagem para cliente.
+const agendaRouteStore = createAgendaRouteStore(getServerFirestore);
+
+function agendaError(res: Response, err: unknown, fallback: string) {
+  const status = (err as { statusCode?: number })?.statusCode;
+  if (status === 400) return res.status(400).json({ error: (err as Error).message });
+  console.error(fallback, err);
+  return res.status(500).json({ error: fallback });
+}
+
+app.get('/api/agenda-rota', requireApiAuth, async (_req, res) => {
+  try {
+    return res.json(await agendaRouteStore.load());
+  } catch (err) {
+    return agendaError(res, err, 'Não consegui ler a rota agora.');
+  }
+});
+
+app.post('/api/agenda-rota/cliente', requireApiAuth, async (req, res) => {
+  try {
+    const { snap, client } = await agendaRouteStore.upsertClient((req.body || {}).client);
+    return res.json({ ...snap, client });
+  } catch (err) {
+    return agendaError(res, err, 'Não consegui salvar a cliente fixa.');
+  }
+});
+
+app.post('/api/agenda-rota/cliente/apagar', requireApiAuth, async (req, res) => {
+  const id = cleanId((req.body || {}).id);
+  if (!id) return res.status(400).json({ error: 'Cliente inválida.' });
+  try {
+    return res.json(await agendaRouteStore.removeClient(id));
+  } catch (err) {
+    return agendaError(res, err, 'Não consegui apagar a cliente fixa.');
+  }
+});
+
+app.post('/api/agenda-rota/visita', requireApiAuth, async (req: AuthenticatedRequest, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const action = body.action as VisitAction;
+  const dateKey = body.dateKey;
+  const stop = (body.stop || {}) as Record<string, unknown>;
+  if (!VISIT_ACTIONS.includes(action) || !isDateKey(dateKey)) {
+    return res.status(400).json({ error: 'Clique inválido.' });
+  }
+  const stopId = typeof stop.id === 'string' ? stop.id.slice(0, 200) : '';
+  if (!stopId) return res.status(400).json({ error: 'Casa inválida.' });
+  // Hora do clique: a do aparelho (o clique pode sair atrasado por falta de
+  // sinal), desde que seja das últimas 36 h e não do futuro.
+  const now = Date.now();
+  const clientAt = typeof body.at === 'string' ? Date.parse(body.at) : NaN;
+  const at =
+    Number.isFinite(clientAt) && clientAt <= now + 2 * 60_000 && clientAt >= now - 36 * 3600_000
+      ? new Date(clientAt).toISOString()
+      : new Date(now).toISOString();
+  try {
+    const { snap, visit } = await agendaRouteStore.visit(
+      dateKey,
+      {
+        id: stopId,
+        name: typeof stop.name === 'string' ? stop.name.slice(0, 80) : 'Casa',
+        address: typeof stop.address === 'string' ? stop.address.slice(0, 200) : '',
+        time: isHHMM(stop.time) ? stop.time : '',
+        price: typeof stop.price === 'number' && stop.price >= 0 ? stop.price : null,
+        durationMinutes: typeof stop.durationMinutes === 'number' ? Math.max(0, Math.min(720, stop.durationMinutes)) : 0,
+      },
+      action,
+      at,
+      req.authenticatedUser?.email || ''
+    );
+    console.log(`Agenda: ${action} em ${stopId} (${dateKey}) por ${req.authenticatedUser?.email || 'usuário'}`);
+    return res.json({ ...snap, visit });
+  } catch (err) {
+    return agendaError(res, err, 'Não consegui guardar o clique.');
   }
 });
 const metaCrmStore = createMetaCrmStore(getServerFirestore);
