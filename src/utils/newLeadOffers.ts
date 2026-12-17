@@ -14,6 +14,9 @@ import { buildMessengerFormQuote } from './messengerFormLead';
 import { buildFirstSmsDraft, normalizeUsPhone } from './smsInbox';
 import { isTestLead, isTestPhone } from './testLead';
 import { AvailabilityBridge, computeLeadAvailability } from './leadAvailability';
+import { FREQUENCY_LABELS, SERVICE_TYPE_LABELS } from '../data/defaultPricing';
+import { isCityInServedList } from './messageBuilder';
+import { resolveDateOptionsForCity } from './dateOptions';
 
 const MAX_AGE_MS = 48 * 60 * 60_000;
 
@@ -30,6 +33,12 @@ export interface NewLeadOffer {
   source: string;
   /** true = faltou dado para o preço: a mensagem NÃO tem valor e pergunta quartos/banheiros. */
   noPrice?: boolean;
+  /**
+   * Resumo do orçamento (mesmos campos do pedido do Copiloto) para o servidor
+   * continuar a conversa com o preço certo quando o app está fechado e o lead
+   * ainda não existe na calculadora (caso "Sarah Miller", 16/12).
+   */
+  context?: Record<string, unknown>;
 }
 
 export const NO_PRICE_WARNING =
@@ -111,6 +120,12 @@ export function buildNewLeadOffers(
       const noPrice = quote.missingHouseSize || !priceOk;
       const texts = noPrice ? buildNoPriceTexts(quote.english, quote.portuguese) : { en: quote.english, pt: quote.portuguese };
       if (!texts.en.trim() || (noPrice && /\$\s*\d/.test(texts.en))) continue;
+      const dates = resolveDateOptionsForCity(
+        quote.input.city,
+        config.cityFixedDays,
+        quote.input.dayOption1 || config.defaultDayOption1,
+        quote.input.dayOption2 || config.defaultDayOption2
+      );
       out.push({
         leadId: lead.id,
         phone,
@@ -122,6 +137,35 @@ export function buildNewLeadOffers(
         textPt: texts.pt,
         warning: noPrice ? NO_PRICE_WARNING : '',
         noPrice,
+        context: {
+          clientName: lead.name || quote.input.clientName || '',
+          origin: quote.input.origin || '',
+          adCode: quote.input.adCode || '',
+          city: quote.input.city || '',
+          cityAlreadyServed: isCityInServedList(quote.input.city || '', config.servedCities),
+          houseLabel: config.tiers?.find((t) => t.id === quote.input.selectedTierId)?.label || '',
+          serviceType: SERVICE_TYPE_LABELS[quote.input.serviceType] || '',
+          isRecurring: !noPrice && quote.finalRecurringPrice !== null,
+          frequency: quote.finalRecurringPrice !== null && quote.input.frequency ? FREQUENCY_LABELS[quote.input.frequency] : null,
+          desiredDate: quote.input.desiredDate || '',
+          notes: quote.input.notes || '',
+          stage: 'Novo',
+          priceAlreadySent: !noPrice,
+          finalPricePrimary: noPrice ? 0 : quote.finalPrimaryPrice,
+          finalPriceRecurring: noPrice ? null : quote.finalRecurringPrice,
+          recurringPriceStatus: noPrice || quote.finalRecurringPrice === null ? 'not_applicable' : 'available',
+          twoHourPackagePrice: config.negotiation?.twoHourPackagePrice,
+          cityWeekdayForProof: dates.proofWeekdayEn,
+          dayOption1: dates.dates[0]?.en || '',
+          dayOption2: dates.dates[1]?.en || '',
+          calendarVerified: Boolean(availability?.verifiedAvailable),
+          verifiedSlotsEn: availability?.verifiedAvailable ? availability.verifiedSlots.map((x) => x.en) : [],
+          verifiedSlotsPt: availability?.verifiedAvailable ? availability.verifiedSlots.map((x) => x.pt) : [],
+          leadCreatedAt: lead.createdAt,
+          leadEmail: email,
+          concessionAlreadyUsedByClient: false,
+          concession: null,
+        },
         source: [
           lead.originLabel || originFor(lead),
           lead.formName ? `formulário "${lead.formName}"` : '',

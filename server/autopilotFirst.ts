@@ -31,6 +31,21 @@ export interface FirstMessageOffer {
   warning: string;
   /** De onde veio o pedido (ex.: 'Facebook · formulário "Quote"'). */
   source: string;
+  /** Orçamento (pedido-base do Copiloto) montado pelo servidor; {} quando veio do app. */
+  context?: Record<string, unknown>;
+}
+
+/** Só valores simples (texto, número, sim/não, listas curtas de texto); no máximo 4 KB. */
+export function sanitizeOfferContext(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 40)) {
+    if (!/^[A-Za-z0-9_]{1,40}$/.test(k)) continue;
+    if (v === null || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) out[k] = v;
+    else if (typeof v === 'string') out[k] = v.slice(0, 400);
+    else if (Array.isArray(v)) out[k] = v.filter((x) => typeof x === 'string').slice(0, 6).map((x) => (x as string).slice(0, 120));
+  }
+  return JSON.stringify(out).length > 4000 ? {} : out;
 }
 
 /** 1ª mensagem para um número sempre termina com o aviso de STOP. */
@@ -79,6 +94,7 @@ export function sanitizeFirstOffers(
       textPt: str(e.textPt, 1500),
       warning: str(e.warning, 200),
       source: str(e.source, 160) || 'formulário',
+      context: sanitizeOfferContext(e.context),
     });
   }
   return out;
@@ -170,6 +186,10 @@ export function applyFirstOffers(
     };
     state.items[item.id] = item;
     state.firstDone[offer.leadId] = nowIso;
+    if (offer.phone && offer.context && Object.keys(offer.context).length > 0) {
+      state.leadCtx = state.leadCtx || {};
+      state.leadCtx[offer.phone] = { leadId: offer.leadId, leadName: offer.leadName, body: offer.context, updatedAt: nowIso };
+    }
     state.stats.drafted += 1;
     result.created += 1;
   }

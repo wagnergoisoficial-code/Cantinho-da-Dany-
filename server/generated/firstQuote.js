@@ -181,6 +181,13 @@ var INITIAL_LEAD_STATE = {
   dayOption1: "Tuesday",
   dayOption2: "Thursday"
 };
+var SERVICE_TYPE_LABELS = {
+  recorrente: "Recorrente",
+  primeira_avulsa: "Primeira limpeza avulsa",
+  deep_clean: "Deep clean",
+  move_in_out: "Move-in/Move-out",
+  visita_avulsa: "Visita avulsa"
+};
 var FREQUENCY_LABELS = {
   semanal: "Semanal",
   quinzenal: "Quinzenal",
@@ -3505,6 +3512,12 @@ function buildNewLeadOffers(leads, marks, config, now = Date.now(), calendar = n
       const noPrice = quote.missingHouseSize || !priceOk;
       const texts = noPrice ? buildNoPriceTexts(quote.english, quote.portuguese) : { en: quote.english, pt: quote.portuguese };
       if (!texts.en.trim() || noPrice && /\$\s*\d/.test(texts.en)) continue;
+      const dates = resolveDateOptionsForCity(
+        quote.input.city,
+        config.cityFixedDays,
+        quote.input.dayOption1 || config.defaultDayOption1,
+        quote.input.dayOption2 || config.defaultDayOption2
+      );
       out.push({
         leadId: lead.id,
         phone,
@@ -3516,6 +3529,35 @@ function buildNewLeadOffers(leads, marks, config, now = Date.now(), calendar = n
         textPt: texts.pt,
         warning: noPrice ? NO_PRICE_WARNING : "",
         noPrice,
+        context: {
+          clientName: lead.name || quote.input.clientName || "",
+          origin: quote.input.origin || "",
+          adCode: quote.input.adCode || "",
+          city: quote.input.city || "",
+          cityAlreadyServed: isCityInServedList(quote.input.city || "", config.servedCities),
+          houseLabel: config.tiers?.find((t) => t.id === quote.input.selectedTierId)?.label || "",
+          serviceType: SERVICE_TYPE_LABELS[quote.input.serviceType] || "",
+          isRecurring: !noPrice && quote.finalRecurringPrice !== null,
+          frequency: quote.finalRecurringPrice !== null && quote.input.frequency ? FREQUENCY_LABELS[quote.input.frequency] : null,
+          desiredDate: quote.input.desiredDate || "",
+          notes: quote.input.notes || "",
+          stage: "Novo",
+          priceAlreadySent: !noPrice,
+          finalPricePrimary: noPrice ? 0 : quote.finalPrimaryPrice,
+          finalPriceRecurring: noPrice ? null : quote.finalRecurringPrice,
+          recurringPriceStatus: noPrice || quote.finalRecurringPrice === null ? "not_applicable" : "available",
+          twoHourPackagePrice: config.negotiation?.twoHourPackagePrice,
+          cityWeekdayForProof: dates.proofWeekdayEn,
+          dayOption1: dates.dates[0]?.en || "",
+          dayOption2: dates.dates[1]?.en || "",
+          calendarVerified: Boolean(availability?.verifiedAvailable),
+          verifiedSlotsEn: availability?.verifiedAvailable ? availability.verifiedSlots.map((x) => x.en) : [],
+          verifiedSlotsPt: availability?.verifiedAvailable ? availability.verifiedSlots.map((x) => x.pt) : [],
+          leadCreatedAt: lead.createdAt,
+          leadEmail: email,
+          concessionAlreadyUsedByClient: false,
+          concession: null
+        },
         source: [
           lead.originLabel || originFor(lead),
           lead.formName ? `formul\xE1rio "${lead.formName}"` : "",
