@@ -16,6 +16,7 @@ import {
   nextWindowOpening,
   windowFromSettings,
   windowForKind,
+  ANY_TIME_WINDOW,
   clientWroteRecently,
   smsFailedWithoutReply,
   sendBlockReason,
@@ -30,6 +31,7 @@ import {
 } from './autopilotRules.ts';
 import {
   phoneKey,
+  testPhoneE164,
   type AutopilotItem,
   type AutopilotState,
   type AutopilotStore,
@@ -196,6 +198,10 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
   const result: TickResult = { threads: 0, decisions: 0, drafts: 0, handoffs: 0, autoSent: 0, autoBlocked: 0, errors: 0 };
   const state = await deps.store.read(day);
   const settings = state.settings;
+  // Modo teste: o número do dono (ele consentiu) recebe a qualquer hora, para testar de verdade.
+  const testPhone = testPhoneE164(settings, now.getTime());
+  const windowFor = (kind: string, phone: string, s: typeof settings) =>
+    testPhone && phone === testPhone ? ANY_TIME_WINDOW : windowForKind(kind, s);
 
   if (settings.smsMode === 'off') {
     result.skipped = 'motor desligado';
@@ -430,7 +436,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       const lastAck = fresh.lastAck[item.phone];
       if (lastAck && now.getTime() - Date.parse(lastAck) < ACK_MIN_GAP_MS) continue;
       if (sentTotal >= settings.dailyCap) break;
-      const text = buildAckText(settings.ackText, item.leadName, inHours);
+      const text = buildAckText(settings.ackText, item.leadName, inHours || item.phone === testPhone);
       const { result: claimed } = await deps.store.update(day, (s) => {
         const it = s.items[item.id];
         if (!it || it.ackSentAt) return false;
@@ -589,7 +595,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
           const it = s.items[item.id];
           if (!it || it.status !== 'draft' || it.scheduledBy) return;
           it.scheduledBy = 'automático';
-          it.sendAfter = (inWindow ? now : nextWindowOpening(now, win)).toISOString();
+          it.sendAfter = (inWindow || (testPhone && item.phone === testPhone) ? now : nextWindowOpening(now, win)).toISOString();
           it.updatedAt = now.toISOString();
         });
       }
@@ -613,7 +619,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       const latestSid = thread ? [...thread.messages].sort((a, b) => a.at.localeCompare(b.at)).pop()?.sid : '';
       const block = sendBlockReason({
         now,
-        window: windowForKind(item.kind, fresh.settings),
+        window: windowFor(item.kind, item.phone, fresh.settings),
         paused: fresh.settings.paused || (!item.scheduledBy && fresh.settings.smsMode !== 'auto_delay'),
         sentTodayToContact: fresh.stats.perContact[item.phone] || 0,
         sentTodayTotal: fresh.stats.autoSent,
@@ -630,7 +636,7 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       });
       if (block) {
         result.autoBlocked += 1;
-        const outOfHours = !isWithinSendingWindow(now, windowForKind(item.kind, fresh.settings));
+        const outOfHours = !isWithinSendingWindow(now, windowFor(item.kind, item.phone, fresh.settings));
         await deps.store.update(day, (s) => {
           const it = s.items[item.id];
           if (!it || it.status !== 'draft') return;
