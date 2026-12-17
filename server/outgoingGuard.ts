@@ -49,13 +49,24 @@ function fixSentence(s: string): string {
 }
 
 /** Aplica as duas regras, linha por linha (mantém as quebras de linha da mensagem). */
+/**
+ * Treinamento da Lorena (16/12): nunca oferecer ligação ou videochamada em inglês.
+ * Frase que oferece ligar ("I can give you a call", "hop on a quick call",
+ * "video call", "FaceTime") sai da mensagem. "Text me" continua.
+ */
+const CALL_OFFER = /\b(?:video ?call|facetime|zoom call|(?:give you|hop on|jump on|set up|schedule|have) a (?:quick |short )?(?:phone )?call|(?:I|we)(?: can| could| will|'ll|’ll) call you|call you (?:back|today|tomorrow|now|later)|quick call|phone call)\b/i;
+
+export function offersCall(sentence: string): boolean {
+  return CALL_OFFER.test(sentence);
+}
+
 export function cleanOutgoingText(text: string): string {
   if (!text) return text;
   return text
     .split('\n')
     .map((line) =>
       splitSentences(line)
-        .filter((s) => !hasInventedNumber(s))
+        .filter((s) => !hasInventedNumber(s) && !offersCall(s))
         .map(fixSentence)
         .join(' ')
         .replace(/[ \t]{2,}/g, ' ')

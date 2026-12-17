@@ -83,6 +83,9 @@ export function isInternalAlertText(body: string): boolean {
   return /\b(LEAD NOVO|Lead sem resposta|FECHAR AGENDA|AGENDA DIFERENTE|Resumo do dia|Aviso de lead)\b/.test(t) || /^URGENTE\b/.test(t);
 }
 
+/** Cancelou: resposta carinhosa aceitando, sem insistir, e o robô para (treinamento da Lorena). */
+export const CANCEL_REASON = 'cancelou: resposta carinhosa aceitando, sem insistir, e o robô para nesta conversa';
+
 export function wantsHuman(body: string): boolean {
   return WANTS_HUMAN.test(body || '');
 }
@@ -108,6 +111,12 @@ const HANDOFF_RULES: { pattern: RegExp; reason: string; assist?: boolean }[] = [
     pattern:
       /\b(book|schedule|appointment|reserve|can you come|come (?:on|this|next|tomorrow)|available (?:on|this|next|tomorrow)|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|tomorrow|next week|this week|\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|morning|afternoon)/i,
     reason: 'quer marcar: resposta com os horários livres da agenda pronta, confira e envie',
+    assist: true,
+  },
+  {
+    pattern:
+      /\b(cancel(?:l?ed|l?ing|lation)?|won'?t need|don'?t need (?:it|the cleaning|you) anymore|changed? (?:my|our) minds?|(?:my|her) (?:husband|wife) (?:doesn'?t|does not|don'?t) want)\b/i,
+    reason: CANCEL_REASON,
     assist: true,
   },
   {
@@ -305,13 +314,15 @@ export function buildAckText(template: string, leadName: string, inBusinessHours
 /** Motivos em que o aviso NÃO cabe (ela disse que não quer: não insistir). */
 export function ackNotWanted(reasons: string[]): boolean {
   // Agenda já confirmada: a Dany assume, sem aviso automático a mais para a cliente.
-  return reasons.some((r) => /disse não|já confirmada|Dany assume|não quer IA/i.test(r));
+  return reasons.some((r) => /disse não|cancelou|já confirmada|Dany assume|não quer IA/i.test(r));
 }
 
 // ---------- seguimento ----------
 
 const HOUR = 60 * 60_000;
-/** Dia 1, dia 3 e dia 7 depois da 1ª mensagem sem resposta. */
+/** Quantos seguimentos sem resposta: dia 1 e dia 3 (o do dia 7 saiu em 16/12). */
+export const MAX_FOLLOW_UPS = 2;
+/** Dia 1, dia 3 (e dia 7, não usado mais) depois da 1ª mensagem sem resposta. */
 export const FOLLOW_UP_AFTER_HOURS: Record<1 | 2 | 3, number> = { 1: 24, 2: 72, 3: 168 };
 /** Nunca manda duas mensagens com menos de 20 h entre elas (regra que já existe no app). */
 export const MIN_HOURS_BETWEEN_OUTBOUND = 20;
@@ -386,7 +397,8 @@ export function decideForThread(thread: AutoThread, now: Date, handledSid: strin
   const streak: AutoMessage[] = [];
   for (let i = msgs.length - 1; i >= 0 && msgs[i].direction === 'out'; i -= 1) streak.unshift(msgs[i]);
   const followUpsSent = streak.length - 1;
-  if (followUpsSent >= 3) return none(['já mandou os 3 seguimentos']);
+  // Treinamento da Lorena (16/12): seguimento gentil no dia 1 e no dia 3, depois para.
+  if (followUpsSent >= MAX_FOLLOW_UPS) return none([`já mandou os ${MAX_FOLLOW_UPS} seguimentos (dia 1 e dia 3)`]);
   const startMs = ms(streak[0].at);
   const lastMs = ms(last.at);
   const nowMs = now.getTime();

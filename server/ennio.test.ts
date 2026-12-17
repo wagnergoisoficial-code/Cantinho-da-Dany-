@@ -82,7 +82,7 @@ test('Ennio regra 2: "Yes" às 09:07 = aceitou sábado 19/12 às 9h (proposta da
   // Pior caso: a IA quer perguntar o dia de novo.
   const g = applySchedulingGuard(ASK_0936, 'Qual dia?', st, c.outbound, 'Ennio', 'Yes');
   assert.equal(g.needsDany, false);
-  assert.equal(g.en, 'Perfect, Ennio. Scheduled Saturday, Dec 19 at 9am. Can you send me your address, please?');
+  assert.equal(g.en, 'Perfect, Ennio, thank you so much! Scheduled Saturday, Dec 19 at 9am. Can you send me your address, please?');
   assert.match(g.urgentPt, /Ennio escolheu Saturday, Dec 19 at 9am/);
 });
 

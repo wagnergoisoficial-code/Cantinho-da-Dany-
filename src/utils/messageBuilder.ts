@@ -167,6 +167,12 @@ function formatExtrasPt(
 export const QUOTE_WORD_LIMIT = 60;
 /** Com a frase da promoção a primeira mensagem pode ir até 72. */
 export const QUOTE_WORD_LIMIT_WITH_GIFT = 72;
+/** Mensagem no jeito da Lorena (preço + forno + equipe + 1 pergunta): até 85 palavras. */
+export const QUOTE_WORD_LIMIT_WARM = 85;
+/** Único emoji permitido, só na 1ª mensagem fixa (exemplo da Lorena). */
+export const WARM_HEART = '\u{1F49B}';
+export const TEAM_LINE_EN = "My team, trained by me, brings all supplies and equipment, so you don't need to worry about anything.";
+export const TEAM_LINE_PT = 'Minha equipe, treinada por mim, leva todos os produtos e equipamentos, então você não precisa se preocupar com nada.';
 
 function pickWithinWordLimit(candidates: string[], maxWords = 60): string {
   for (const candidate of candidates) {
@@ -197,8 +203,11 @@ export function buildQuoteMessages(
   const originEn = formatOriginEn(input.origin);
   const originPt = formatOriginPt(input.origin);
 
-  const firstSentenceEn = `Hi ${nameDisplay}, this is Dany from Dany Clean Pro. You requested a cleaning quote ${originEn}.`;
-  const firstSentencePt = `${greetingPt} aqui é a Dany da Dany Clean Pro. Você pediu um orçamento de limpeza ${originPt}.`;
+  // Treinamento da Lorena (16/12): abertura calorosa, agradece e diz de onde veio o pedido.
+  const thanksOriginEn = input.origin ? ` ${originEn}` : '';
+  const thanksOriginPt = input.origin ? ` ${originPt}` : '';
+  const firstSentenceEn = `Hi ${nameDisplay}, this is Dany from Dany Clean Pro ${WARM_HEART} Thank you so much for reaching out${thanksOriginEn}!`;
+  const firstSentencePt = `${greetingPt} aqui é a Dany da Dany Clean Pro ${WARM_HEART} Muito obrigada pelo seu contato${thanksOriginPt}!`;
 
   const bedrooms = getBedroomCount(
     calc.effectiveTier.id,
@@ -284,6 +293,27 @@ export function buildQuoteMessages(
     closingPt = `Qual dia e horário você prefere (como ${date1.pt} ou ${date2.pt}) para eu confirmar a disponibilidade?`;
   }
 
+  // Fechamento com UMA pergunta (treinamento da Lorena).
+  const warmClosingEn = isCalendarVerified
+    ? `Would ${verifiedSlots[0].en} work for you, or is another day better?`
+    : `Would ${date1.en} in the morning work for you, or is another day better?`;
+  const warmClosingPt = isCalendarVerified
+    ? `${verifiedSlots[0].pt} funciona para você, ou prefere outro dia?`
+    : `${date1.pt} de manhã funciona para você, ou prefere outro dia?`;
+  // Brinde do forno dito do jeito da Lorena; outra promoção vai com a frase dela.
+  const ovenGift = /inside of (?:your|the) oven/i.test(giftEn);
+  const warmGiftClauseEn = ovenGift ? ', and I include the inside of the oven as a gift' : '';
+  const warmGiftClausePt = ovenGift ? ', e eu incluo o forno por dentro de presente' : '';
+  const warmOtherGiftEn = ovenGift ? '' : giftEn;
+  const warmOtherGiftPt = ovenGift ? '' : giftPt;
+  const warmHomeEn = `For a ${bedrooms}-bedroom home${inCityEn}`;
+  const warmHomePt = `Para uma casa de ${bedrooms} ${bedroomWordPt}${inCityPt}`;
+  const warmMessage = (labelEn: string, labelPt: string, price: number, tagEn: string, tagPt: string) => ({
+    en: `${firstSentenceEn}\n\n${warmHomeEn}, your ${labelEn} starts at $${price}${tagEn}${warmGiftClauseEn}.${warmOtherGiftEn} ${TEAM_LINE_EN} ${warmClosingEn}`,
+    pt: `${firstSentencePt}\n\n${warmHomePt}, sua ${labelPt} fica a partir de $${price}${tagPt}${warmGiftClausePt}.${warmOtherGiftPt} ${TEAM_LINE_PT} ${warmClosingPt}`,
+  });
+  const warmFits = (w: { en: string }) => countWords(w.en) <= QUOTE_WORD_LIMIT_WARM;
+
   const hasPromo = calc.promoPercent > 0;
   const promoTagEn = hasPromo ? ` (${calc.promoPercent}% off)` : '';
   const promoTagPt = hasPromo
@@ -347,6 +377,8 @@ export function buildQuoteMessages(
       const biweeklyClausePt = `ou $${biweeklyOption} por visita se preferir a cada duas semanas`;
 
       if (recurringAmount !== null) {
+        const warm = warmMessage('first regular cleaning', 'primeira limpeza regular', finalPrimaryPrice, promoTagEn, promoTagPt);
+        if (warmFits(warm)) return { english: warm.en, portuguese: warm.pt, maxWords: QUOTE_WORD_LIMIT_WARM };
         const english = pick([
           `${firstSentenceEn}\n\n${homeScopeEn}, your first cleaning${extrasFullClause} is $${finalPrimaryPrice}${promoTagEn} and after that it's $${recurringAmount} once a month, ${biweeklyLongEn}.${giftEn}${proofEn} ${closingFullEn}`,
           `${firstSentenceEn}\n\n${homeScopeEn}, your first cleaning${extrasCompactClause} is $${finalPrimaryPrice}${promoTagEn}, then $${recurringAmount} a month, ${biweeklyLongEn}.${giftEn}${proofEn} ${closingMediumEn}`,
@@ -380,6 +412,8 @@ export function buildQuoteMessages(
           ? `every other week is $${recurringAmount}`
           : `weekly is $${recurringAmount}`;
 
+      const warm = warmMessage('first regular cleaning', 'primeira limpeza regular', finalPrimaryPrice, promoTagEn, promoTagPt);
+      if (warmFits(warm)) return { english: warm.en, portuguese: warm.pt, maxWords: QUOTE_WORD_LIMIT_WARM };
       const english = pick([
         `${firstSentenceEn}\n\n${homeScopeEn}, your first cleaning${extrasFullClause} is $${finalPrimaryPrice}${promoTagEn} and ${recurringPhraseFullEn}.${giftEn}${proofEn} ${closingFullEn}`,
         `${firstSentenceEn}\n\n${homeScopeEn}, first cleaning${extrasCompactClause} is $${finalPrimaryPrice}${promoTagEn} and ${recurringPhraseShortEn}.${giftEn}${proofEn} ${closingMediumEn}`,
@@ -453,6 +487,11 @@ export function buildQuoteMessages(
   const extrasCompactClause = extrasCompact ? ` (incl. ${extrasCompact})` : '';
   const extrasPtClause = extrasPt ? ` (incluindo ${extrasPt})` : '';
 
+  // Avulsa: "first cleaning" (não é regular). Com extras cobrados fica a versão que lista os extras.
+  if (!extrasFull) {
+    const warm = warmMessage('first cleaning', 'primeira limpeza', finalPrimaryPrice, promoTagEn, promoTagPt);
+    if (warmFits(warm)) return { english: warm.en, portuguese: warm.pt, maxWords: QUOTE_WORD_LIMIT_WARM };
+  }
   const english = pick([
     `${firstSentenceEn}\n\n${homeScopeEn}, your cleaning total${extrasFullClause} is $${finalPrimaryPrice}${promoTagEn}.${giftEn}${proofEn} ${closingFullEn}`,
     `${firstSentenceEn}\n\n${homeScopeEn}, your cleaning total${extrasCompactClause} is $${finalPrimaryPrice}${promoTagEn}.${giftEn}${proofEn} ${closingMediumEn}`,

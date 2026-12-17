@@ -559,13 +559,13 @@ export function buildChoiceConfirmation(firstName: string, st: ConversationState
   if (isPortuguese) {
     const lab = (s: ChosenSlot) => `${PT_DAY[s.day] || s.day}${s.time ? ` às ${s.time}` : ''}`;
     const backup = rest.length ? ` (${rest.map(lab).join(' ou ')} como segunda opção)` : '';
-    const open = sorry ? `Desculpe a confusão${firstName ? `, ${firstName}` : ''}.` : `Perfeito${firstName ? `, ${firstName}` : ''}.`;
-    const end = st.address ? 'A Dany te manda a confirmação em seguida.' : 'Pode me mandar seu endereço, por favor?';
+    const open = sorry ? `Desculpe a confusão${firstName ? `, ${firstName}` : ''}.` : `Perfeito${firstName ? `, ${firstName}` : ''}, obrigada!`;
+    const end = st.address ? 'Está tudo certo, até lá!' : 'Pode me mandar seu endereço, por favor?';
     return `${open} Agendado para ${lab(first)}${backup}. ${end}`;
   }
   const backup = rest.length ? ` (${rest.map(slotLabel).join(' or ')} as a backup)` : '';
-  const open = sorry ? `Sorry for the back and forth${firstName ? `, ${firstName}` : ''}.` : `Perfect${firstName ? `, ${firstName}` : ''}.`;
-  const end = st.address ? 'Dany will text you the confirmation shortly.' : 'Can you send me your address, please?';
+  const open = sorry ? `Sorry for the back and forth${firstName ? `, ${firstName}` : ''}.` : `Perfect${firstName ? `, ${firstName}` : ''}, thank you so much!`;
+  const end = st.address ? "You're all set, see you then!" : 'Can you send me your address, please?';
   return `${open} Scheduled ${slotLabel(first)}${backup}. ${end}`;
 }
 
@@ -585,7 +585,7 @@ export function schedulingPromptBlock(st: ConversationState): string[] {
   ];
   if (st.choiceLabel && st.active && st.hasDayAndTime) {
     lines.push(
-      `A CLIENTE JÁ ESCOLHEU: ${st.choiceLabel}. PROIBIDO perguntar dia, horário ou preferência de novo (nunca "What day and time do you prefer"). Confirme assim: "Scheduled ${slotLabel(st.slots[0])}. ${st.address ? 'Dany will text you the confirmation shortly.' : 'Can you send me your address, please?'}"`
+      `A CLIENTE JÁ ESCOLHEU: ${st.choiceLabel}. PROIBIDO perguntar dia, horário ou preferência de novo (nunca "What day and time do you prefer"). Confirme assim: "Scheduled ${slotLabel(st.slots[0])}. ${st.address ? "You're all set, see you then!" : 'Can you send me your address, please?'}"`
     );
   } else if (st.choiceLabel) {
     lines.push(`A cliente já disse o dia (${st.choiceLabel}). PROIBIDO perguntar o dia de novo.`);

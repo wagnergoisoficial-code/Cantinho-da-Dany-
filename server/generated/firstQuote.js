@@ -1939,6 +1939,10 @@ function formatExtrasPt(input, mode) {
 }
 var QUOTE_WORD_LIMIT = 60;
 var QUOTE_WORD_LIMIT_WITH_GIFT = 72;
+var QUOTE_WORD_LIMIT_WARM = 85;
+var WARM_HEART = "\u{1F49B}";
+var TEAM_LINE_EN = "My team, trained by me, brings all supplies and equipment, so you don't need to worry about anything.";
+var TEAM_LINE_PT = "Minha equipe, treinada por mim, leva todos os produtos e equipamentos, ent\xE3o voc\xEA n\xE3o precisa se preocupar com nada.";
 function pickWithinWordLimit(candidates, maxWords = 60) {
   for (const candidate of candidates) {
     if (countWords(candidate) <= maxWords) {
@@ -1953,8 +1957,10 @@ function buildQuoteMessages(input, calc, finalPrimaryPrice, finalRecurringPrice,
   const greetingPt = firstName ? `Oi ${firstName},` : "Oi,";
   const originEn = formatOriginEn(input.origin);
   const originPt = formatOriginPt(input.origin);
-  const firstSentenceEn = `Hi ${nameDisplay}, this is Dany from Dany Clean Pro. You requested a cleaning quote ${originEn}.`;
-  const firstSentencePt = `${greetingPt} aqui \xE9 a Dany da Dany Clean Pro. Voc\xEA pediu um or\xE7amento de limpeza ${originPt}.`;
+  const thanksOriginEn = input.origin ? ` ${originEn}` : "";
+  const thanksOriginPt = input.origin ? ` ${originPt}` : "";
+  const firstSentenceEn = `Hi ${nameDisplay}, this is Dany from Dany Clean Pro ${WARM_HEART} Thank you so much for reaching out${thanksOriginEn}!`;
+  const firstSentencePt = `${greetingPt} aqui \xE9 a Dany da Dany Clean Pro ${WARM_HEART} Muito obrigada pelo seu contato${thanksOriginPt}!`;
   const bedrooms = getBedroomCount(
     calc.effectiveTier.id,
     calc.effectiveTier.label
@@ -2018,6 +2024,24 @@ function buildQuoteMessages(input, calc, finalPrimaryPrice, finalRecurringPrice,
     closingCompactEn = `What day and time do you prefer so I can confirm availability?`;
     closingPt = `Qual dia e hor\xE1rio voc\xEA prefere (como ${date1.pt} ou ${date2.pt}) para eu confirmar a disponibilidade?`;
   }
+  const warmClosingEn = isCalendarVerified ? `Would ${verifiedSlots[0].en} work for you, or is another day better?` : `Would ${date1.en} in the morning work for you, or is another day better?`;
+  const warmClosingPt = isCalendarVerified ? `${verifiedSlots[0].pt} funciona para voc\xEA, ou prefere outro dia?` : `${date1.pt} de manh\xE3 funciona para voc\xEA, ou prefere outro dia?`;
+  const ovenGift = /inside of (?:your|the) oven/i.test(giftEn);
+  const warmGiftClauseEn = ovenGift ? ", and I include the inside of the oven as a gift" : "";
+  const warmGiftClausePt = ovenGift ? ", e eu incluo o forno por dentro de presente" : "";
+  const warmOtherGiftEn = ovenGift ? "" : giftEn;
+  const warmOtherGiftPt = ovenGift ? "" : giftPt;
+  const warmHomeEn = `For a ${bedrooms}-bedroom home${inCityEn}`;
+  const warmHomePt = `Para uma casa de ${bedrooms} ${bedroomWordPt}${inCityPt}`;
+  const warmMessage = (labelEn, labelPt, price, tagEn, tagPt) => ({
+    en: `${firstSentenceEn}
+
+${warmHomeEn}, your ${labelEn} starts at $${price}${tagEn}${warmGiftClauseEn}.${warmOtherGiftEn} ${TEAM_LINE_EN} ${warmClosingEn}`,
+    pt: `${firstSentencePt}
+
+${warmHomePt}, sua ${labelPt} fica a partir de $${price}${tagPt}${warmGiftClausePt}.${warmOtherGiftPt} ${TEAM_LINE_PT} ${warmClosingPt}`
+  });
+  const warmFits = (w) => countWords(w.en) <= QUOTE_WORD_LIMIT_WARM;
   const hasPromo = calc.promoPercent > 0;
   const promoTagEn = hasPromo ? ` (${calc.promoPercent}% off)` : "";
   const promoTagPt = hasPromo ? input.promoName.trim() ? ` (${calc.promoPercent}% de desconto, ${input.promoName.trim()})` : ` (${calc.promoPercent}% de desconto)` : "";
@@ -2071,6 +2095,8 @@ ${homeScopePt}, o servi\xE7o de ${servicePt} fica $${finalPrimaryPrice}${promoTa
       const biweeklyShortEn = `or $${biweeklyOption} every other week`;
       const biweeklyClausePt = `ou $${biweeklyOption} por visita se preferir a cada duas semanas`;
       if (recurringAmount !== null) {
+        const warm = warmMessage("first regular cleaning", "primeira limpeza regular", finalPrimaryPrice, promoTagEn, promoTagPt);
+        if (warmFits(warm)) return { english: warm.en, portuguese: warm.pt, maxWords: QUOTE_WORD_LIMIT_WARM };
         const english4 = pick([
           `${firstSentenceEn}
 
@@ -2113,6 +2139,8 @@ ${homeScopePt}, sua primeira limpeza${extrasLinePt} fica $${finalPrimaryPrice}${
     if (recurringAmount !== null) {
       const recurringPhraseFullEn = input.frequency === "quinzenal" ? `after that it's $${recurringAmount} every other week` : `after that it's $${recurringAmount} a week`;
       const recurringPhraseShortEn = input.frequency === "quinzenal" ? `every other week is $${recurringAmount}` : `weekly is $${recurringAmount}`;
+      const warm = warmMessage("first regular cleaning", "primeira limpeza regular", finalPrimaryPrice, promoTagEn, promoTagPt);
+      if (warmFits(warm)) return { english: warm.en, portuguese: warm.pt, maxWords: QUOTE_WORD_LIMIT_WARM };
       const english3 = pick([
         `${firstSentenceEn}
 
@@ -2203,6 +2231,10 @@ ${homeScopePt}, a limpeza move-in e move-out fica $${finalPrimaryPrice}${promoTa
   const extrasFullClause = extrasFull ? ` (including ${extrasFull})` : "";
   const extrasCompactClause = extrasCompact ? ` (incl. ${extrasCompact})` : "";
   const extrasPtClause = extrasPt ? ` (incluindo ${extrasPt})` : "";
+  if (!extrasFull) {
+    const warm = warmMessage("first cleaning", "primeira limpeza", finalPrimaryPrice, promoTagEn, promoTagPt);
+    if (warmFits(warm)) return { english: warm.en, portuguese: warm.pt, maxWords: QUOTE_WORD_LIMIT_WARM };
+  }
   const english = pick([
     `${firstSentenceEn}
 
@@ -3470,13 +3502,26 @@ function buildNoPriceTexts(english, portuguese) {
   const helloPt = firstParagraph(portuguese);
   const daysEn = lastQuestion(english, /(?:Would you prefer|Which day)[^?$]*\?/g);
   const daysPt = lastQuestion(portuguese, /(?:Qual dia|Você prefere)[^?$]*\?/g);
+  const giftEn = /inside of (?:your|the) oven as a gift/i.test(english) ? "Your first regular cleaning includes the inside of the oven as a gift." : "";
+  const giftPt = /forno por dentro/i.test(portuguese) ? "Sua primeira limpeza regular inclui o forno por dentro de presente." : "";
+  const team = /My team, trained by me/.test(english);
   const en = [
     helloEn,
-    ["To give you the exact price, how many bedrooms and bathrooms does your home have?", daysEn].filter(Boolean).join(" ")
+    [
+      giftEn,
+      team ? TEAM_LINE_EN : "",
+      "To give you the exact price, how many bedrooms and bathrooms does your home have?",
+      team ? "" : daysEn
+    ].filter(Boolean).join(" ")
   ].filter(Boolean).join("\n\n");
   const pt = [
     helloPt,
-    ["Para te passar o pre\xE7o certo, quantos quartos e banheiros tem a sua casa?", daysPt].filter(Boolean).join(" ")
+    [
+      giftPt,
+      team ? TEAM_LINE_PT : "",
+      "Para te passar o pre\xE7o certo, quantos quartos e banheiros tem a sua casa?",
+      team ? "" : daysPt
+    ].filter(Boolean).join(" ")
   ].filter(Boolean).join("\n\n");
   return { en, pt };
 }
