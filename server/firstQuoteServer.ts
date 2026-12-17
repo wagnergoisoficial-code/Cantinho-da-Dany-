@@ -32,6 +32,7 @@ export interface ServerOffer {
   warning: string;
   source: string;
   noPrice?: boolean;
+  context?: Record<string, unknown>;
 }
 
 export interface ServerFirstDeps {
@@ -79,8 +80,14 @@ export async function prepareServerFirstMessages(leads: FacebookLeadDto[], deps:
   if (fresh.length === 0) return result;
   const built = await deps.buildOffers(fresh);
   if (built.problem) {
+    deps.log?.(`1ª mensagem (servidor): ${fresh.length} lead(s) sem mensagem: ${built.problem}.`);
     result.skipped = built.problem;
     return result;
+  }
+  if (built.offers.length < fresh.length) {
+    const builtIds = new Set(built.offers.map((o) => o.leadId));
+    const lost = fresh.filter((l) => !builtIds.has(l.id)).map((l) => firstName(l.name));
+    deps.log?.(`1ª mensagem (servidor): não consegui montar a mensagem de ${lost.join(', ')} (dados do formulário).`);
   }
   if (built.offers.length === 0) return result;
   const applied = await deps.applyOffers(built.offers);

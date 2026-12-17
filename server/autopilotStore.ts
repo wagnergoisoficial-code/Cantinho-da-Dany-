@@ -158,6 +158,12 @@ export interface AutopilotState {
   agreedAlerted: Record<string, string>;
   /** E-mail de cada lead pelo telefone (+1...), guardado a cada sincronização (sobrevive à limpeza dos itens). */
   leadEmails: Record<string, string>;
+  /**
+   * Orçamento do lead montado pelo SERVIDOR na 1ª mensagem (telefone -> pedido-base
+   * do Copiloto). Vale quando o app não mandou o contexto desse número: a conversa
+   * continua com o preço certo em vez de virar "contato sem orçamento".
+   */
+  leadCtx: Record<string, LeadContextEntry>;
   /** E-mail automático só vale para SMS que falhou depois disso (ISO). Antes: já tratado na mão. */
   emailOnFailSince: string | null;
   /** 1ª mensagem automática só para lead que chegou depois disso (ISO). Os de antes seguem no clique. */
@@ -232,6 +238,7 @@ export function emptyState(day: string): AutopilotState {
     firstDone: {},
     emailedOnFail: {},
     leadEmails: {},
+    leadCtx: {},
     lastAck: {},
     agreed: {},
     agreedAlerted: {},
@@ -306,6 +313,7 @@ export function normalizeState(raw: unknown, day: string): AutopilotState {
   state.emailStopped = asStringMap(r.emailStopped);
   state.emailedOnFail = asStringMap(r.emailedOnFail);
   state.leadEmails = asStringMap(r.leadEmails);
+  state.leadCtx = sanitizeLeadCtx(r.leadCtx);
   state.lastAck = asStringMap(r.lastAck);
   state.agreed = asStringMap(r.agreed);
   state.agreedAlerted = asStringMap(r.agreedAlerted);
@@ -322,6 +330,32 @@ export function normalizeState(raw: unknown, day: string): AutopilotState {
   state.lastTickAt = typeof r.lastTickAt === 'string' ? r.lastTickAt : null;
   state.lastTickSummary = typeof r.lastTickSummary === 'string' ? r.lastTickSummary : '';
   return state;
+}
+
+export const MAX_LEAD_CTX = 25;
+const LEAD_CTX_KEEP_MS = 7 * 24 * 60 * 60_000;
+
+/** Orçamentos do servidor: só os 25 mais novos e de até 7 dias (o documento é pago por tamanho). */
+export function sanitizeLeadCtx(raw: unknown, nowMs = Date.now()): Record<string, LeadContextEntry> {
+  const list: [string, LeadContextEntry][] = [];
+  for (const [phone, v] of Object.entries(asRecord(raw))) {
+    const e = asRecord(v);
+    const body = asRecord(e.body);
+    const updatedAt = typeof e.updatedAt === 'string' ? e.updatedAt : '';
+    const at = Date.parse(updatedAt);
+    if (!phone || !Number.isFinite(at) || nowMs - at > LEAD_CTX_KEEP_MS || Object.keys(body).length === 0) continue;
+    list.push([
+      phone,
+      {
+        leadId: typeof e.leadId === 'string' ? e.leadId.slice(0, 120) : '',
+        leadName: typeof e.leadName === 'string' ? e.leadName.slice(0, 80) : '',
+        body,
+        updatedAt,
+      },
+    ]);
+  }
+  list.sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt));
+  return Object.fromEntries(list.slice(0, MAX_LEAD_CTX));
 }
 
 /** Mantém só os itens mais novos (os abertos sempre ficam). */

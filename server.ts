@@ -89,6 +89,7 @@ import {
   nextWindowOpening,
   isStopMessage,
   clientWroteRecently,
+  isInternalAlertText,
   type AutoDecision,
   type AutoThread,
 } from './server/autopilotRules.ts';
@@ -3280,6 +3281,23 @@ async function sendOwnerAlertSms(to: string, text: string) {
 const autopilotStore = createAutopilotStore(getServerFirestore);
 let autopilotContextCache: { at: number; ctx: AutopilotContext } | null = null;
 
+/**
+ * Orçamento do lead para o motor: primeiro o que o app mandou; se o app não tem
+ * esse número (lead do formulário com o app fechado), o orçamento que o servidor
+ * montou na 1ª mensagem. Sem isso a conversa virava "contato sem orçamento" e
+ * qualquer pergunta de preço ia para a Dany (caso "Sarah Miller", 16/12).
+ */
+async function autopilotLeadEntry(phone: string, ctx?: AutopilotContext): Promise<LeadContextEntry | undefined> {
+  const c = ctx || (await getAutopilotContext());
+  if (c.leads[phone]) return c.leads[phone];
+  try {
+    const state = await autopilotStore.read(autopilotDay(new Date()));
+    return state.leadCtx?.[phone];
+  } catch {
+    return undefined;
+  }
+}
+
 async function getAutopilotContext(): Promise<AutopilotContext> {
   if (autopilotContextCache && Date.now() - autopilotContextCache.at < 60_000) return autopilotContextCache.ctx;
   const ctx = await autopilotStore.readContext();
@@ -3361,7 +3379,7 @@ async function autopilotDraftReply(thread: AutoThread, decision: AutoDecision): 
   if (typeof shared.companyFacts !== 'string' || !shared.companyFacts.trim()) {
     throw new Error('A calculadora ainda não mandou as configurações para o motor: abra o app uma vez.');
   }
-  const entry = ctx.leads[thread.phone];
+  const entry = await autopilotLeadEntry(thread.phone, ctx);
   const channel = thread.phone.startsWith('fb:') ? 'messenger' : 'sms';
   const slotsFresh = Boolean(entry && Date.now() - Date.parse(entry.updatedAt || '') < 2 * 60 * 60_000);
   const previousOutbound = autopilotPreviousOutbound(thread);
@@ -3433,7 +3451,7 @@ const FOLLOW_UP_STEP_KEYS: Record<number, string> = { 1: '2', 2: '5', 3: '10' };
 
 async function autopilotDraftFollowUp(thread: AutoThread, decision: AutoDecision): Promise<DraftResult | null> {
   const ctx = await getAutopilotContext();
-  const entry = ctx.leads[thread.phone];
+  const entry = await autopilotLeadEntry(thread.phone, ctx);
   // Sem orçamento na calculadora não tem seguimento automático (fica com a Dany).
   if (!entry || typeof ctx.shared?.companyFacts !== 'string') return null;
   const body: Record<string, unknown> = {
@@ -3515,7 +3533,9 @@ async function autopilotLoadThreads(settings: AutopilotState['settings'] | null 
     .map((t) => ({
       phone: t.phone,
       optedOut: t.optedOut,
-      messages: t.messages.filter((m) => t.phone !== testSince.phone || m.at >= testSince.since).map((m) => ({
+      messages: t.messages
+        .filter((m) => t.phone !== testSince.phone || (m.at >= testSince.since && !(m.direction === 'out' && isInternalAlertText(m.body))))
+        .map((m) => ({
         sid: m.sid,
         direction: m.direction,
         body: m.body,
@@ -3560,8 +3580,7 @@ async function autopilotLoadMessengerThreads(): Promise<AutoThread[]> {
 async function autopilotPlaceCall(item: AutopilotItem): Promise<{ callId: string }> {
   if (item.phone.startsWith('fb:')) throw new Error('Ligação só para número de telefone.');
   if (isTestPhone(item.phone)) throw new Error('Lead de TESTE: número fictício, não liga.');
-  const ctx = await getAutopilotContext();
-  const lead = ctx.leads[item.phone];
+  const lead = await autopilotLeadEntry(item.phone);
   const b = (lead?.body || {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const slots = Array.isArray(b.verifiedSlotsEn) ? (b.verifiedSlotsEn as unknown[]).map(String).slice(0, 3) : [];
@@ -3634,8 +3653,7 @@ function buildAutopilotDeps(): AutopilotDeps {
       return settings.messengerEnabled ? [...sms, ...(await autopilotLoadMessengerThreads())] : sms;
     },
     leadNameFor: async (phone) => {
-      const ctx = await getAutopilotContext();
-      return ctx.leads[phone]?.leadName || '';
+      return (await autopilotLeadEntry(phone))?.leadName || '';
     },
     draftReply: autopilotDraftReply,
     draftFollowUp: autopilotDraftFollowUp,
@@ -3644,7 +3662,7 @@ function buildAutopilotDeps(): AutopilotDeps {
     loadCalendarEvents: async () => (await loadQuoteCalendarEvents()) as CalendarEventLike[] | null,
     emailFor: async (phone, state) => {
       const ctx = await getAutopilotContext();
-      const fromCtx = ctx.leads[phone]?.body?.leadEmail;
+      const fromCtx = (await autopilotLeadEntry(phone, ctx))?.body?.leadEmail;
       if (typeof fromCtx === 'string' && isValidEmail(fromCtx)) return fromCtx.toLowerCase();
       const known = knownEmailFor(state, phone);
       if (known && isValidEmail(known)) return known;
@@ -4089,6 +4107,16 @@ app.post('/api/autopilot/context', requireApiAuth, async (req, res) => {
 // os preços e promoções das Configurações) OU do próprio servidor, com o app
 // fechado (server/firstQuoteServer.ts, mesmo código da calculadora). O envio é
 // da rodada do atendimento automático, com as travas de sempre.
+// Mesmo aviso no log no máximo 1 vez a cada 30 min (a rodada é de 1 em 1 minuto).
+const recentLogLines = new Map<string, number>();
+function logOnce(msg: string) {
+  const now = Date.now();
+  if ((recentLogLines.get(msg) || 0) > now - 30 * 60_000) return;
+  if (recentLogLines.size > 300) recentLogLines.clear();
+  recentLogLines.set(msg, now);
+  console.log(msg);
+}
+
 async function applyFirstOfferList(raw: unknown): Promise<{ created: number; createdLeadIds: string[]; skipped: string | Record<string, string> }> {
   const settingsNow = (await autopilotStore.read(autopilotDay(new Date()))).settings;
   const ownerPhones = ownerPhonesExceptTest(settingsNow);
@@ -4109,6 +4137,7 @@ async function applyFirstOfferList(raw: unknown): Promise<{ created: number; cre
   }
   const current = await autopilotStore.read(day);
   if (current.settings.smsMode === 'off' || current.settings.paused) {
+    logOnce(`1ª mensagem não criada: atendimento automático ${current.settings.paused ? 'pausado' : 'desligado'} (${offers.length} lead(s)).`);
     return { created: 0, createdLeadIds: [], skipped: 'motor desligado ou pausado' };
   }
   const pending = offers.filter((o) => !current.firstDone[o.leadId]);
@@ -4118,7 +4147,11 @@ async function applyFirstOfferList(raw: unknown): Promise<{ created: number; cre
   const testSince = testClientSince(current.settings);
   const contacted = new Set(
     threads
-      .filter((t) => (t.phone === testSince.phone ? t.messages.some((m) => m.at >= testSince.since) : t.messages.length > 0))
+      .filter((t) =>
+        t.phone === testSince.phone
+          ? t.messages.some((m) => m.at >= testSince.since && !(m.direction === 'out' && isInternalAlertText(m.body)))
+          : t.messages.length > 0
+      )
       .map((t) => t.phone)
   );
   const { result } = await autopilotStore.update(day, (s) => {
@@ -4127,8 +4160,9 @@ async function applyFirstOfferList(raw: unknown): Promise<{ created: number; cre
     return { ...r, createdLeadIds: Object.keys(s.firstDone).filter((id) => !before.has(id)) };
   });
   if (result.created > 0) console.log(`Atendimento automático: ${result.created} 1ª(s) mensagem(ns) de lead novo prontas`);
-  const fbmSkips = typeof result.skipped === "object" ? Object.entries(result.skipped).filter(([id]) => id.startsWith("fbm-")) : [];
-  if (fbmSkips.length > 0) console.log(`Lead do Messenger: 1ª mensagem não criada: ${fbmSkips.map(([, why]) => why).join("; ")}`);
+  // Todo lead que NÃO ganhou a 1ª mensagem aparece no log com o motivo (antes só os do Messenger).
+  const skips = typeof result.skipped === 'object' ? Object.entries(result.skipped) : [];
+  if (skips.length > 0) logOnce(`1ª mensagem não criada: ${skips.map(([id, why]) => `${id.slice(0, 24)} (${why})`).join('; ')}`);
   return { created: result.created, createdLeadIds: result.createdLeadIds, skipped: result.skipped };
 }
 
@@ -4288,7 +4322,7 @@ async function prepareFirstMessagesOnServer(leads: FacebookLeadDto[]) {
     },
     isTestLead: (l) => l.id.startsWith('teste-') || isTestPhone(normalizeUsPhone(l.phone)),
     now: () => Date.now(),
-    log: (msg) => console.log(msg),
+    log: (msg) => logOnce(msg),
   });
 }
 

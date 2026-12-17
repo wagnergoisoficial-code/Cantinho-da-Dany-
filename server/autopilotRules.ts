@@ -70,6 +70,19 @@ const WANTS_HUMAN =
 export const WANTS_HUMAN_REASON =
   'pediu pessoa, não quer IA: o robô parou nesta conversa e a IA não liga. Dany, responda ou ligue você';
 
+/**
+ * Aviso interno para o dono ("Dany Clean Pro: LEAD NOVO...", "Lead sem resposta há
+ * 3 minutos", "URGENTE..."), do app ou do site. No teste com o celular do dono esses
+ * avisos caem na MESMA conversa: não podem contar como "já falamos com a cliente"
+ * nem entrar no histórico que a IA lê (caso "Sarah Miller", 16/12).
+ */
+export function isInternalAlertText(body: string): boolean {
+  const t = (body || '').trim();
+  if (!t) return false;
+  if (/^dany\s*clean\s*pro\s*:/i.test(t)) return true;
+  return /\b(LEAD NOVO|Lead sem resposta|FECHAR AGENDA|AGENDA DIFERENTE|Resumo do dia|Aviso de lead)\b/.test(t) || /^URGENTE\b/.test(t);
+}
+
 export function wantsHuman(body: string): boolean {
   return WANTS_HUMAN.test(body || '');
 }
