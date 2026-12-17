@@ -15,7 +15,7 @@ import {
   ObjectionType,
   PricingConfig,
 } from '../types/pricing';
-import { resolveDateOptionsForCity } from './dateOptions';
+import { resolveDateOptionsWithDeadline } from './dateOptions';
 import { CalendarAvailabilityResult } from './googleCalendarApi';
 import { isCityInServedList } from './messageBuilder';
 import {
@@ -55,11 +55,13 @@ export function buildCopilotRequestBody(input: CopilotRequestInput) {
     existingClientConcession,
   } = input;
   const calendarVerified = Boolean(calendarAvailability?.verifiedAvailable);
-  const resolvedDates = resolveDateOptionsForCity(
+  const resolvedDates = resolveDateOptionsWithDeadline(
     lead.city,
     config.cityFixedDays,
     lead.dayOption1 || config.defaultDayOption1,
-    lead.dayOption2 || config.defaultDayOption2
+    lead.dayOption2 || config.defaultDayOption2,
+    new Date(),
+    lead.desiredDate
   );
 
   return {

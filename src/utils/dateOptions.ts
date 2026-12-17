@@ -272,3 +272,77 @@ export function resolveDateOptionsForCity(
   };
 }
 
+
+// ---------- prazo pedido no formulário ("before Christmas") ----------
+//
+// Caso Emily (17/12): o formulário dizia "Before Christmas" e a 1ª mensagem ofereceu
+// quinta 24/12 (dia fixo da cidade). Quando a cliente dá um prazo, as datas oferecidas
+// ficam ANTES dele, mesmo fora do dia fixo da cidade.
+
+/** Primeiro dia que JÁ NÃO serve (exclusivo), ou null quando não há prazo reconhecido. */
+export function deadlineFromDesiredDate(text: string | null | undefined, now: Date = new Date()): Date | null {
+  const t = stripAccents(text || '');
+  if (!t) return null;
+  const y = now.getFullYear();
+  const today = new Date(y, now.getMonth(), now.getDate());
+  // Natal: até 23/12 (24/12 é véspera, casa cheia e equipe de folga).
+  if (/\b(christmas|xmas|natal)\b/.test(t)) {
+    const limit = new Date(y, 11, 24);
+    return today < limit ? limit : null;
+  }
+  // Ano-Novo: até 30/12.
+  if (/\b(new\s*year'?s?|ano\s*novo|reveillon)\b/.test(t)) {
+    const limit = new Date(y, 11, 31);
+    return today < limit ? limit : null;
+  }
+  return null;
+}
+
+type DatedOption = { dateKey: string; date: Date; en: string; pt: string };
+
+/**
+ * Mantém só as datas antes do prazo. Faltando, completa com os próximos dias úteis
+ * (segunda a sábado, sem feriado) antes do prazo. Sem nenhum dia possível, não mexe.
+ */
+export function limitDatesToDeadline<T extends DatedOption>(
+  dates: T[],
+  deadline: Date | null,
+  fromDate: Date = new Date(),
+  wanted = 2
+): Array<T | ResolvedDateOption> {
+  if (!deadline) return dates;
+  const lim = toDateKey(deadline);
+  const kept: Array<T | ResolvedDateOption> = dates.filter((d) => d.dateKey < lim);
+  if (kept.length >= Math.min(wanted, dates.length || wanted)) return kept;
+  const base = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+  for (let off = 1; off <= 60 && kept.length < wanted; off += 1) {
+    const cand = new Date(base.getFullYear(), base.getMonth(), base.getDate() + off);
+    const key = toDateKey(cand);
+    if (key >= lim) break;
+    if (cand.getDay() === 0 || isUsHoliday(cand)) continue;
+    if (kept.some((k) => k.dateKey === key)) continue;
+    kept.push({ weekday: EN_WEEKDAYS[cand.getDay()], date: cand, dateKey: key, en: formatDateOptionEn(cand), pt: formatDateOptionPt(cand) });
+  }
+  if (kept.length === 0) return dates;
+  return kept.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+}
+
+/** Mesmo que resolveDateOptionsForCity, respeitando o prazo do formulário. */
+export function resolveDateOptionsWithDeadline(
+  city: string | null | undefined,
+  cityFixedDays: Array<{ city: string; weekday: string }> = [],
+  defaultDay1: string | null | undefined = 'Tuesday',
+  defaultDay2: string | null | undefined = 'Thursday',
+  referenceDate: Date = new Date(),
+  desiredDate: string | null | undefined = ''
+): CityResolvedDateOptions {
+  const base = resolveDateOptionsForCity(city, cityFixedDays, defaultDay1, defaultDay2, referenceDate);
+  const deadline = deadlineFromDesiredDate(desiredDate, referenceDate);
+  if (!deadline) return base;
+  const limited = limitDatesToDeadline(base.dates, deadline, referenceDate) as ResolvedDateOption[];
+  if (limited === (base.dates as unknown)) return base;
+  const first = limited[0];
+  const second = limited[1] || base.dates.find((d) => d.dateKey !== first.dateKey) || first;
+  const pair = [first, second].sort((a, b) => a.dateKey.localeCompare(b.dateKey)) as [ResolvedDateOption, ResolvedDateOption];
+  return { ...base, dates: pair };
+}

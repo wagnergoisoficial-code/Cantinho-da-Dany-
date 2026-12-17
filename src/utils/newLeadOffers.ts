@@ -17,7 +17,7 @@ import { isTestLead, isTestPhone } from './testLead';
 import { AvailabilityBridge, computeLeadAvailability } from './leadAvailability';
 import { FREQUENCY_LABELS, SERVICE_TYPE_LABELS } from '../data/defaultPricing';
 import { isCityInServedList } from './messageBuilder';
-import { resolveDateOptionsForCity } from './dateOptions';
+import { resolveDateOptionsWithDeadline } from './dateOptions';
 
 const MAX_AGE_MS = 48 * 60 * 60_000;
 
@@ -141,11 +141,13 @@ export function buildNewLeadOffers(
       const noPrice = quote.missingHouseSize || !priceOk;
       const texts = noPrice ? buildNoPriceTexts(quote.english, quote.portuguese) : { en: quote.english, pt: quote.portuguese };
       if (!texts.en.trim() || (noPrice && /\$\s*\d/.test(texts.en))) continue;
-      const dates = resolveDateOptionsForCity(
+      const dates = resolveDateOptionsWithDeadline(
         quote.input.city,
         config.cityFixedDays,
         quote.input.dayOption1 || config.defaultDayOption1,
-        quote.input.dayOption2 || config.defaultDayOption2
+        quote.input.dayOption2 || config.defaultDayOption2,
+        new Date(now),
+        quote.input.desiredDate
       );
       out.push({
         leadId: lead.id,

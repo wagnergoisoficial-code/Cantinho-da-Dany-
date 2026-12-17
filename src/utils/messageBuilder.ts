@@ -13,7 +13,7 @@ import {
 } from '../types/pricing';
 import { DEFAULT_CITY_FIXED_DAYS } from '../data/defaultPricing';
 import { formatOfficialCityName } from './cityFormatter';
-import { resolveDateOptionsForCity } from './dateOptions';
+import { resolveDateOptionsWithDeadline } from './dateOptions';
 import { CalendarAvailabilityResult } from './googleCalendarApi';
 import { computeDeepCleanRangeMax } from './pricingEngine';
 
@@ -255,12 +255,14 @@ export function buildQuoteMessages(
   const wordLimit = giftApplies ? QUOTE_WORD_LIMIT_WITH_GIFT : QUOTE_WORD_LIMIT;
   const pick = (candidates: string[]) => pickWithinWordLimit(candidates, wordLimit);
 
-  const resolvedCityDates = resolveDateOptionsForCity(
+  // Prazo do formulário ("before Christmas"): as datas ficam antes dele.
+  const resolvedCityDates = resolveDateOptionsWithDeadline(
     officialCity,
     cityFixedDays,
     input.dayOption1,
     input.dayOption2,
-    referenceDate
+    referenceDate,
+    input.desiredDate
   );
   const [date1, date2] = resolvedCityDates.dates;
 

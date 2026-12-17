@@ -148,7 +148,7 @@ import {
   updateOutcomeMemory,
   type OutcomeRecord,
 } from './server/campaignDaily.ts';
-import { respondedFromSignals, type ContactSignal, type LeadContact } from './server/firstResponse.ts';
+import { respondedFromSignals, signalsFromAutopilotItems, type ContactSignal, type LeadContact } from './server/firstResponse.ts';
 
 dotenv.config();
 
@@ -4435,6 +4435,24 @@ async function noteOutboundContact(signal: ContactSignal): Promise<void> {
   }
 }
 
+/** Antes do aviso de 3 minutos: o que o robô já mandou conta como resposta. */
+async function markRespondedFromAutopilot(): Promise<void> {
+  const now = new Date();
+  const state = await autopilotStore.read(autopilotDay(now));
+  const signals = signalsFromAutopilotItems(Object.values(state.items), now.getTime() - 3 * 60 * 60_000);
+  if (signals.length === 0) return;
+  const map = await leadResponseStore.load();
+  // Só vale o trabalho se algum lead recente ainda está sem resposta.
+  const waiting = Object.values(map).some((e) => !e.respondedAt && !e.noReplyAt && Date.parse(e.arrivedAt) > now.getTime() - 3 * 60 * 60_000);
+  if (!waiting) return;
+  const leads = [...(await loadRecentLeadsForResponses()), ...(await loadMessengerFormLeads())];
+  const patch = respondedFromSignals(leads, signals, map, now.getTime());
+  if (Object.keys(patch).length > 0) {
+    await leadResponseStore.merge(patch);
+    console.log(`Respondido automático (robô): ${Object.keys(patch).length} lead(s).`);
+  }
+}
+
 function noteOutboundContactLater(signal: ContactSignal) {
   void noteOutboundContact(signal).catch((err) =>
     console.warn('Respondido automático: erro:', err instanceof Error ? err.message : err)
@@ -4508,6 +4526,9 @@ async function runLeadResponseRound(): Promise<void> {
     } else {
       await registerLeadArrivals(await loadRecentLeadsForResponses());
     }
+    await markRespondedFromAutopilot().catch((err) =>
+      console.warn('Respondido automático (robô): erro:', err instanceof Error ? err.message : err)
+    );
     await runNoReplyCheck(noReplyDeps(phones));
   })();
   try {
