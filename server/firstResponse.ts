@@ -93,3 +93,23 @@ export function respondedFromSignals(
   }
   return patch;
 }
+
+/**
+ * Envios do atendimento automático como sinais de "respondido" (caso Emily, 17/12):
+ * a 1ª mensagem saía em 1 minuto, mas o lead ainda não estava na lista lida naquela
+ * hora, o sinal se perdia e a Dany recebia "Lead sem resposta há 3 minutos".
+ */
+export function signalsFromAutopilotItems(
+  items: { phone: string; email?: string; status: string; updatedAt: string; ackSentAt?: string; emailSentAt?: string }[],
+  sinceMs: number
+): ContactSignal[] {
+  const out: ContactSignal[] = [];
+  const ok = (iso: string | undefined) => Boolean(iso) && Number.isFinite(Date.parse(iso as string)) && Date.parse(iso as string) >= sinceMs;
+  for (const i of items) {
+    const phone = i.phone && !i.phone.startsWith('fb:') ? i.phone : '';
+    if (phone && i.status === 'sent' && ok(i.updatedAt)) out.push({ phone, at: i.updatedAt, via: 'sms' });
+    if (phone && ok(i.ackSentAt)) out.push({ phone, at: i.ackSentAt as string, via: 'sms' });
+    if (i.email && ok(i.emailSentAt)) out.push({ email: i.email, at: i.emailSentAt as string, via: 'email' });
+  }
+  return out;
+}

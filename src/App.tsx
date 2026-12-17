@@ -40,6 +40,9 @@ import { FollowUpsTodayCard } from './components/FollowUpsTodayCard';
 import { AutopilotCard } from './components/AutopilotCard';
 import { useAutopilotContextSync } from './utils/autopilotContext';
 import { useAutopilotNewLeadsSync, useQuoteConfigSync } from './utils/autopilotNewLeads';
+import { buildRecordFromFormLead, leadsNeedingRecord } from './utils/autoLeadRecord';
+
+const AUTO_LEAD_KEY = 'dcp.autoLeadRecords.v1';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import CalcCard from './components/CalcCard';
 import CartaoRecolhivel, { abrirCartoes } from './components/CartaoRecolhivel';
@@ -229,6 +232,7 @@ export default function App() {
     }
   }, [activeTab, negotiationStartTab]);
   const [config, setConfig] = useState<PricingConfig>(() => loadPricingConfig());
+  const [leadsFromCloud, setLeadsFromCloud] = useState(false);
   const [history, setHistory] = useState<LeadQuoteRecord[]>(() =>
     loadQuoteHistory()
   );
@@ -416,6 +420,8 @@ export default function App() {
           }
           setHistory(reconciled.leads);
           saveQuoteHistory(reconciled.leads);
+          // Fichas da nuvem chegaram (não do cache): já dá para saber quem não tem ficha.
+          if (!meta.fromCache) setLeadsFromCloud(true);
         },
         onHelpers: (remoteHelpers, meta) => {
           if (!active) return;
@@ -953,6 +959,33 @@ export default function App() {
   useAutopilotContextSync(authStatus.authenticated, history, config, autopilotCalendar);
   useAutopilotNewLeadsSync(authStatus.authenticated, facebookLeads.leads, facebookLeads.marks, config, autopilotCalendar);
   useQuoteConfigSync(authStatus.authenticated, config);
+
+  // Ficha do lead sozinha: lead novo do formulário que o robô já respondeu e ainda
+  // não tem ficha (caso Emily, 17/12). Uma vez por lead (lembrado neste aparelho).
+  useEffect(() => {
+    if (!authStatus.authenticated || !leadsFromCloud) return;
+    const timer = window.setTimeout(() => {
+      let created: Set<string>;
+      try {
+        created = new Set(JSON.parse(localStorage.getItem(AUTO_LEAD_KEY) || '[]'));
+      } catch {
+        created = new Set();
+      }
+      const todo = leadsNeedingRecord(facebookLeads.leads, leadResponses.responded, history, created, isTestLead, Date.now());
+      if (todo.length === 0) return;
+      for (const lead of todo.slice(0, 5)) {
+        try {
+          handleCreateQuickLead(buildRecordFromFormLead(lead, config, leadResponses.responded[lead.id]));
+        } catch (err) {
+          console.warn('Ficha automática não criada:', err);
+        }
+        created.add(lead.id);
+      }
+      localStorage.setItem(AUTO_LEAD_KEY, JSON.stringify([...created].slice(-300)));
+    }, 3000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authStatus.authenticated, leadsFromCloud, facebookLeads.leads, leadResponses.responded, history, config]);
 
   // "Recados para o Claude": Manhã e Tarde de cada dia (Não pode / Pode /
   // Pode até N casas), guardados na agenda Google.

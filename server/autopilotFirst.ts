@@ -6,7 +6,7 @@
 //
 // Puro (sem Twilio/Firestore) para dar para testar.
 
-import type { AutopilotItem, AutopilotState } from './autopilotStore.ts';
+import { countSinceMs, type AutopilotItem, type AutopilotState } from './autopilotStore.ts';
 
 /** Lead mais velho que isso não ganha 1ª mensagem automática. */
 export const FIRST_MESSAGE_MAX_AGE_MS = 48 * 60 * 60_000;
@@ -100,6 +100,19 @@ export function sanitizeFirstOffers(
   return out;
 }
 
+/** Já existe 1ª mensagem (pronta, saindo ou enviada) para este número nas últimas 48 h. */
+export function hasRecentFirstFor(state: AutopilotState, phone: string, nowMs: number, exceptId = ''): boolean {
+  return Object.values(state.items).some(
+    (i) =>
+      i.id !== exceptId &&
+      i.phone === phone &&
+      i.kind === 'first' &&
+      i.status !== 'superseded' &&
+      i.status !== 'discarded' &&
+      Date.parse(i.createdAt) >= countSinceMs(state, phone, nowMs, FIRST_MESSAGE_MAX_AGE_MS)
+  );
+}
+
 function isOpen(i: AutopilotItem): boolean {
   return i.status === 'draft' || i.status === 'needs_dany' || i.status === 'sending';
 }
@@ -162,6 +175,16 @@ export function applyFirstOffers(
     }
     if (offer.phone && Object.values(state.items).some((i) => i.phone === offer.phone && isOpen(i))) {
       skip('já tem item aberto');
+      continue;
+    }
+    // Uma 1ª mensagem só por número (caso Emily, 17/12: o mesmo formulário chegou como
+    // 2 leads e saíram 2 "primeiras mensagens" com preços diferentes).
+    if (offer.phone && hasRecentFirstFor(state, offer.phone, nowMs)) {
+      skip('número já recebeu a 1ª mensagem');
+      continue;
+    }
+    if (!offer.phone && offer.email && Object.values(state.items).some((i) => i.kind === 'first' && !i.phone && i.email === offer.email && i.status !== 'superseded' && i.status !== 'discarded' && nowMs - Date.parse(i.createdAt) < FIRST_MESSAGE_MAX_AGE_MS)) {
+      skip('e-mail já recebeu a 1ª mensagem');
       continue;
     }
     const nowIso = now.toISOString();

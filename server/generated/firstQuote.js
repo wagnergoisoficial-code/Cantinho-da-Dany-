@@ -816,6 +816,49 @@ function resolveDateOptionsForCity(city, cityFixedDays = [], defaultDay1 = "Tues
     proofWeekdayEn: normalizeWeekdayName(defaultDay1, "Tuesday")
   };
 }
+function deadlineFromDesiredDate(text, now = /* @__PURE__ */ new Date()) {
+  const t = stripAccents(text || "");
+  if (!t) return null;
+  const y = now.getFullYear();
+  const today = new Date(y, now.getMonth(), now.getDate());
+  if (/\b(christmas|xmas|natal)\b/.test(t)) {
+    const limit = new Date(y, 11, 24);
+    return today < limit ? limit : null;
+  }
+  if (/\b(new\s*year'?s?|ano\s*novo|reveillon)\b/.test(t)) {
+    const limit = new Date(y, 11, 31);
+    return today < limit ? limit : null;
+  }
+  return null;
+}
+function limitDatesToDeadline(dates, deadline, fromDate = /* @__PURE__ */ new Date(), wanted = 2) {
+  if (!deadline) return dates;
+  const lim = toDateKey(deadline);
+  const kept = dates.filter((d) => d.dateKey < lim);
+  if (kept.length >= Math.min(wanted, dates.length || wanted)) return kept;
+  const base = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+  for (let off = 1; off <= 60 && kept.length < wanted; off += 1) {
+    const cand = new Date(base.getFullYear(), base.getMonth(), base.getDate() + off);
+    const key = toDateKey(cand);
+    if (key >= lim) break;
+    if (cand.getDay() === 0 || isUsHoliday(cand)) continue;
+    if (kept.some((k) => k.dateKey === key)) continue;
+    kept.push({ weekday: EN_WEEKDAYS[cand.getDay()], date: cand, dateKey: key, en: formatDateOptionEn(cand), pt: formatDateOptionPt(cand) });
+  }
+  if (kept.length === 0) return dates;
+  return kept.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+}
+function resolveDateOptionsWithDeadline(city, cityFixedDays = [], defaultDay1 = "Tuesday", defaultDay2 = "Thursday", referenceDate = /* @__PURE__ */ new Date(), desiredDate = "") {
+  const base = resolveDateOptionsForCity(city, cityFixedDays, defaultDay1, defaultDay2, referenceDate);
+  const deadline = deadlineFromDesiredDate(desiredDate, referenceDate);
+  if (!deadline) return base;
+  const limited = limitDatesToDeadline(base.dates, deadline, referenceDate);
+  if (limited === base.dates) return base;
+  const first = limited[0];
+  const second = limited[1] || base.dates.find((d) => d.dateKey !== first.dateKey) || first;
+  const pair = [first, second].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  return { ...base, dates: pair };
+}
 
 // src/utils/pricingEngine.ts
 function roundToNearest5(value) {
@@ -1994,12 +2037,13 @@ function buildQuoteMessages(input, calc, finalPrimaryPrice, finalRecurringPrice,
   const giftApplies = Boolean(giftEn);
   const wordLimit = giftApplies ? QUOTE_WORD_LIMIT_WITH_GIFT : QUOTE_WORD_LIMIT;
   const pick = (candidates) => pickWithinWordLimit(candidates, wordLimit);
-  const resolvedCityDates = resolveDateOptionsForCity(
+  const resolvedCityDates = resolveDateOptionsWithDeadline(
     officialCity,
     cityFixedDays,
     input.dayOption1,
     input.dayOption2,
-    referenceDate
+    referenceDate,
+    input.desiredDate
   );
   const [date1, date2] = resolvedCityDates.dates;
   const isCalendarVerified = Boolean(calendarAvailability?.verifiedAvailable) && (calendarAvailability?.verifiedSlots.length ?? 0) > 0;
@@ -3479,7 +3523,10 @@ function computeLeadAvailability(lead, bridge, config, now = /* @__PURE__ */ new
       ownerAllowedKeys: owner.allowed
     });
     const fallback = buildFallbackDates(lead.city || "", config.cityFixedDays, day1, day2, now);
-    const dates = pickProposalDates(smart, fallback, owner.blocked);
+    const deadline = deadlineFromDesiredDate(lead.desiredDate, now);
+    const proposed = pickProposalDates(smart, fallback, owner.blocked);
+    const limited = limitDatesToDeadline(proposed, deadline, now).filter((d) => !owner.blocked.has(d.dateKey));
+    const dates = limited.length > 0 ? limited : proposed;
     const hours = lead.serviceType === "deep_clean" || lead.serviceType === "move_in_out" ? 4 : 3;
     return evaluateCalendarSlotAvailability(bridge, dates, hours, now, 45, filter);
   } catch {
@@ -3557,11 +3604,13 @@ function buildNewLeadOffers(leads, marks, config, now = Date.now(), calendar = n
       const noPrice = quote.missingHouseSize || !priceOk;
       const texts = noPrice ? buildNoPriceTexts(quote.english, quote.portuguese) : { en: quote.english, pt: quote.portuguese };
       if (!texts.en.trim() || noPrice && /\$\s*\d/.test(texts.en)) continue;
-      const dates = resolveDateOptionsForCity(
+      const dates = resolveDateOptionsWithDeadline(
         quote.input.city,
         config.cityFixedDays,
         quote.input.dayOption1 || config.defaultDayOption1,
-        quote.input.dayOption2 || config.defaultDayOption2
+        quote.input.dayOption2 || config.defaultDayOption2,
+        new Date(now),
+        quote.input.desiredDate
       );
       out.push({
         leadId: lead.id,

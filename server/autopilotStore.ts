@@ -547,3 +547,16 @@ export function resetTestPhoneState(state: AutopilotState, phone: string, nowIso
   }
   return changed;
 }
+
+/**
+ * Desde quando contar mensagens já enviadas a este número (para não mandar 2 "primeiras").
+ * Número de teste: só desde que o modo teste foi ligado (os testes de antes não contam).
+ */
+export function countSinceMs(state: AutopilotState, phone: string, nowMs: number, windowMs = 48 * 60 * 60_000): number {
+  const base = nowMs - windowMs;
+  if (phone && phone === testPhoneE164(state.settings, nowMs)) {
+    const start = Date.parse(state.settings.testClientUntil || '') - 60 * 60_000;
+    if (Number.isFinite(start)) return Math.max(base, start);
+  }
+  return base;
+}

@@ -32,6 +32,7 @@ import {
 import {
   phoneKey,
   testPhoneE164,
+  countSinceMs,
   type AutopilotItem,
   type AutopilotState,
   type AutopilotStore,
@@ -156,6 +157,17 @@ function last4(phone: string): string {
 function openItemsFor(state: AutopilotState, phone: string): AutopilotItem[] {
   return Object.values(state.items).filter(
     (i) => i.phone === phone && (i.status === 'draft' || i.status === 'needs_dany')
+  );
+}
+
+/** O robô já mandou algo para este número nas últimas 48 h (outro item). */
+function sentRecentlyTo(state: AutopilotState, phone: string, exceptId: string, now: Date): boolean {
+  return Object.values(state.items).some(
+    (i) =>
+      i.id !== exceptId &&
+      i.phone === phone &&
+      (i.status === 'sent' || i.status === 'sending') &&
+      Date.parse(i.updatedAt) >= countSinceMs(state, phone, now.getTime())
   );
 }
 
@@ -628,7 +640,11 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
         previousOutbound: (thread?.messages || []).filter((m) => m.direction === 'out').map((m) => m.body),
         text: item.draftEn,
         // 1ª mensagem: muda se já apareceu qualquer SMS com o número.
-        threadChanged: item.kind === 'first' ? Boolean(thread && thread.messages.length > 0) : !thread || latestSid !== item.basedOnSid,
+        // (e qualquer mensagem já enviada pelo robô a este número: a lista do Twilio pode atrasar)
+        threadChanged:
+          item.kind === 'first'
+            ? Boolean(thread && thread.messages.length > 0) || sentRecentlyTo(fresh, item.phone, item.id, now)
+            : !thread || latestSid !== item.basedOnSid,
         optedOut: Boolean(fresh.stopped[item.phone]) || Boolean(thread?.optedOut),
         takenOver: isTakenOver(fresh, item.phone, now),
         // Resposta a quem escreveu primeiro (até 2 h) sai em qualquer horário; 1ª mensagem e seguimento não.
