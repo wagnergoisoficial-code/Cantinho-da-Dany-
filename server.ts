@@ -101,6 +101,8 @@ import {
   knownEmailFor,
   rememberLeadEmail,
   activeTestClientPhone,
+  testPhoneE164,
+  resetTestPhoneState,
   type AutopilotState,
   type AutopilotContext,
   type LeadContextEntry,
@@ -3762,8 +3764,15 @@ app.get('/api/autopilot/state', requireApiAuth, async (_req, res) => {
 app.post('/api/autopilot/settings', requireApiAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const now = new Date();
+    let testReset = 0;
     const { state } = await autopilotStore.update(autopilotDay(now), (s) => {
+      const prevTest = `${s.settings.testClientPhone}|${s.settings.testClientUntil}`;
       s.settings = sanitizeAutopilotSettings({ ...s.settings, ...(req.body || {}) }, s.settings);
+      // Modo teste ligado ou renovado: o número de teste começa limpo (sem "Agente pausado" de testes antigos).
+      const testPhone = testPhoneE164(s.settings, now.getTime());
+      if (testPhone && `${s.settings.testClientPhone}|${s.settings.testClientUntil}` !== prevTest) {
+        testReset = resetTestPhoneState(s, testPhone, now.toISOString());
+      }
       s.settings.updatedAt = now.toISOString();
       s.settings.updatedBy = req.authenticatedUser?.email || null;
       // Saiu do automático: rascunhos voltam a esperar o clique.
@@ -3775,6 +3784,7 @@ app.post('/api/autopilot/settings', requireApiAuth, async (req: AuthenticatedReq
       `Atendimento automático: ${req.authenticatedUser?.email || 'usuário'} mudou para modo=${state.settings.smsMode} pausado=${state.settings.paused}`
     );
     rememberOwnerTestPhone(state.settings);
+    if (testReset) console.log(`Atendimento automático: modo teste renovado, número de teste limpo (${testReset} marcas antigas).`);
     return res.json({ settings: state.settings });
   } catch (err) {
     console.error('Atendimento automático: erro ao salvar configurações:', err);

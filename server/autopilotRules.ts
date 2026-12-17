@@ -223,6 +223,9 @@ export function firstMessageWindow(s: {
 }
 
 /** Janela certa para o tipo de mensagem: 1ª resposta ao formulário pode abrir mais cedo. */
+/** Só para o número de teste do dono (ele mesmo consentiu): qualquer horário, todos os dias. */
+export const ANY_TIME_WINDOW: SendingWindow = { ...DEFAULT_WINDOW, startHour: 0, endHour: 24, days: [0, 1, 2, 3, 4, 5, 6] };
+
 export function windowForKind(kind: string, s: Parameters<typeof firstMessageWindow>[0]): SendingWindow {
   return kind === 'first' ? firstMessageWindow(s) : windowFromSettings(s);
 }

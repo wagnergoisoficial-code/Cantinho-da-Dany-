@@ -507,3 +507,43 @@ export function activeTestClientPhone(settings: Pick<AutopilotSettings, 'testCli
   if (!settings.testClientPhone || !settings.testClientUntil) return '';
   return Date.parse(settings.testClientUntil) > nowMs ? settings.testClientPhone : '';
 }
+
+/** Número de teste em +1XXXXXXXXXX (como as conversas guardam), ou '' se o teste acabou. */
+export function testPhoneE164(settings: Pick<AutopilotSettings, 'testClientPhone' | 'testClientUntil'>, nowMs = Date.now()): string {
+  const digits = activeTestClientPhone(settings, nowMs).replace(/\D/g, '');
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+  return '';
+}
+
+/**
+ * Modo teste ligado ou renovado: o número de teste começa limpo, como uma cliente nova.
+ * Tira "Agente pausado", agenda combinada e aviso de testes antigos e fecha itens abertos
+ * desse número. STOP continua valendo (só a pessoa desfaz).
+ */
+const RESET_KEEP_RECENT_MS = 15 * 60_000;
+export function resetTestPhoneState(state: AutopilotState, phone: string, nowIso: string): number {
+  if (!phone) return 0;
+  let changed = 0;
+  for (const map of [state.takeover, state.agreed, state.agreedAlerted, state.lastAck]) {
+    if (map && map[phone]) {
+      delete map[phone];
+      changed += 1;
+    }
+  }
+  // O que acabou de chegar (formulário de agora) fica: só limpa o que é de antes.
+  const fresh = (iso: string | undefined) => Boolean(iso) && Date.parse(nowIso) - Date.parse(iso as string) < RESET_KEEP_RECENT_MS;
+  if (state.leadCtx && state.leadCtx[phone] && !fresh(state.leadCtx[phone].updatedAt)) {
+    delete state.leadCtx[phone];
+    changed += 1;
+  }
+  for (const it of Object.values(state.items)) {
+    if (it.phone === phone && (it.status === 'draft' || it.status === 'needs_dany') && !fresh(it.createdAt)) {
+      it.status = 'superseded';
+      it.reasons = [...it.reasons, 'modo teste renovado: conversa começa do zero'];
+      it.updatedAt = nowIso;
+      changed += 1;
+    }
+  }
+  return changed;
+}
