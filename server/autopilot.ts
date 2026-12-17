@@ -23,6 +23,7 @@ import {
   ackNotWanted,
   wantsHuman,
   WANTS_HUMAN_REASON,
+  CANCEL_REASON,
   ACK_MIN_GAP_MS,
   type AutoDecision,
   type AutoThread,
@@ -665,6 +666,10 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
             // Agenda confirmada (ou cliente impaciente): daqui para frente quem fala é a Dany.
             // O robô fica 7 dias sem mexer nesta conversa (igual ao botão "Eu assumo").
             if (it.urgent) s.takeover[it.phone] = new Date(now.getTime() + 7 * 24 * 60 * 60_000).toISOString();
+            // Cancelou ou disse não: depois da resposta carinhosa o robô para (sem seguimento) por 30 dias.
+            if (it.reasons.some((r) => r === CANCEL_REASON || /^disse não/.test(r))) {
+              s.takeover[it.phone] = new Date(now.getTime() + 30 * 24 * 60 * 60_000).toISOString();
+            }
             // Guarda o dia e a hora combinados para conferir com a Agenda.
             if (it.agreedSlot) s.agreed[it.phone] = JSON.stringify({ slot: it.agreedSlot, name: it.leadName, at: now.toISOString() });
           }

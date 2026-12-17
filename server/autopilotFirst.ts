@@ -138,6 +138,12 @@ export function applyFirstOffers(
       continue;
     }
     if (offer.phone && contactedPhones.has(offer.phone)) {
+      // A cliente já escreveu antes da 1ª mensagem: sem 1ª mensagem, mas a conversa
+      // continua com o orçamento do formulário (caso Sarah Miller, 2º teste 16/12).
+      if (offer.context && Object.keys(offer.context).length > 0 && !state.leadCtx?.[offer.phone]) {
+        state.leadCtx = state.leadCtx || {};
+        state.leadCtx[offer.phone] = { leadId: offer.leadId, leadName: offer.leadName, body: { ...offer.context, priceAlreadySent: false }, updatedAt: now.toISOString() };
+      }
       skip('já tem conversa por SMS');
       continue;
     }

@@ -106,3 +106,54 @@ test('orçamento do servidor: só os mais novos, até 7 dias, sem lixo', () => {
   assert.ok(out['+12031000000']);
   assert.deepEqual(sanitizeOfferContext({ a: 1, 'bad key': 2, nested: { x: 1 }, list: ['Mon 9am', 3] }), { a: 1, list: ['Mon 9am'] });
 });
+
+// ---- Treinamento da Lorena (16/12) ----
+import { decideForThread, CANCEL_REASON } from './autopilotRules.ts';
+import { cleanOutgoingText } from './outgoingGuard.ts';
+import { SALES_PLAYBOOK_PROMPT } from './salesPlaybook.ts';
+
+test('Lorena: 1ª mensagem com preço "starts at", forno de presente, equipe e UMA pergunta', async () => {
+  const config = await defaultConfig();
+  const o = buildServerFirstOffers({ leads: [sarah], config, promotions: DEFAULT_PROMOTIONS, calendarEvents: null, now: NOW }).offers[0];
+  assert.match(o.textEn, /^Hi Sarah, this is Dany from Dany Clean Pro \u{1F49B} Thank you so much for reaching out on our website!/u);
+  assert.match(o.textEn, /your first regular cleaning starts at \$190, and I include the inside of the oven as a gift\./);
+  assert.match(o.textEn, /My team, trained by me, brings all supplies and equipment, so you don't need to worry about anything\./);
+  assert.match(o.textEn, /or is another day better\?/);
+  assert.equal((o.textEn.match(/\?/g) || []).length, 1);
+  assert.doesNotMatch(o.textEn, /fridge|2,000|deep clean|call/i);
+});
+
+test('Lorena: sem quartos/banheiros, ainda fala do presente e da equipe, e pergunta só o tamanho', async () => {
+  const config = await defaultConfig();
+  const o = buildServerFirstOffers({ leads: [{ ...sarah, answers: [] } as FacebookLeadDto], config, promotions: DEFAULT_PROMOTIONS, calendarEvents: null, now: NOW }).offers[0];
+  assert.equal(o.noPrice, true);
+  assert.doesNotMatch(o.textEn, /\$/);
+  assert.match(o.textEn, /inside of the oven as a gift/);
+  assert.match(o.textEn, /My team, trained by me/);
+  assert.equal((o.textEn.match(/\?/g) || []).length, 1);
+});
+
+test('Lorena: cancelou = resposta carinhosa e o robô para; seguimento só dia 1 e 3', () => {
+  const T = Date.parse('2026-12-17T00:34:00Z');
+  const th = (msgs: [string, string, number][]) => ({
+    phone: '+12038020319',
+    optedOut: false,
+    messages: msgs.map(([d, b, h], i) => ({ sid: `m${i}`, direction: d as 'in' | 'out', body: b, at: new Date(T + h * 3600_000).toISOString(), status: 'delivered', errorCode: null })),
+  });
+  const c = decideForThread(th([['out', 'Hi Sarah', 0], ['in', 'I want to cancel, my husband does not want it', 1]]), new Date(T + 1.1 * 3600_000), null);
+  assert.ok(c.reasons.includes(CANCEL_REASON));
+  assert.equal(decideForThread(th([['out', 'a', 0]]), new Date(T + 25 * 3600_000), null).kind, 'followup');
+  assert.equal(decideForThread(th([['out', 'a', 0], ['out', 'b', 25]]), new Date(T + 73 * 3600_000), null).kind, 'followup');
+  assert.equal(decideForThread(th([['out', 'a', 0], ['out', 'b', 25], ['out', 'c', 73]]), new Date(T + 170 * 3600_000), null).kind, 'none');
+});
+
+test('Lorena: nunca oferecer ligação ou videochamada; manual com objeções no prompt', () => {
+  assert.equal(cleanOutgoingText('Thank you, Sarah! I can hop on a quick call if that helps. Would Saturday work?'), 'Thank you, Sarah! Would Saturday work?');
+  assert.equal(cleanOutgoingText("I'll call you tomorrow. Does 9am work?"), 'Does 9am work?');
+  assert.equal(cleanOutgoingText('We can do a video call too. Saturday?'), 'Saturday?');
+  assert.equal(cleanOutgoingText('Text me anytime. Saturday?'), 'Text me anytime. Saturday?');
+  const p = SALES_PLAYBOOK_PROMPT.join('\n');
+  for (const must of [/treinamento da Lorena/, /sem contrato|não tem contrato/, /segurar uma vaga/, /marido ou a esposa/, /sem julgamento/, /fotos ou por uma visita rápida/, /Cancelou/, /dia 1 e no dia 3/, /NUNCA ofereça ligação/]) {
+    assert.match(p, must);
+  }
+});

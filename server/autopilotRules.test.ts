@@ -78,7 +78,7 @@ test('pediu ligação e STOP têm prioridade', () => {
   assert.equal(decideForThread(thread([msg('out', 'Hi', '2026-12-09T15:00:00Z')], true), new Date(), null).kind, 'stop');
 });
 
-test('seguimento dia 1, 3 e 7 e para depois do 3º', () => {
+test('seguimento só dia 1 e dia 3, depois para (treinamento da Lorena)', () => {
   const first = msg('out', 'Hi Ann, $180.', '2026-12-01T15:00:00Z');
   assert.equal(decideForThread(thread([first]), new Date('2026-12-01T20:00:00Z'), null).kind, 'none');
   const d1 = decideForThread(thread([first]), new Date('2026-12-02T15:30:00Z'), null);
@@ -88,9 +88,10 @@ test('seguimento dia 1, 3 e 7 e para depois do 3º', () => {
   assert.equal(decideForThread(thread([first, f1]), new Date('2026-12-03T15:30:00Z'), null).kind, 'none', 'dia 2 ainda não');
   assert.equal(decideForThread(thread([first, f1]), new Date('2026-12-04T15:30:00Z'), null).followUpStep, 2);
   const f2 = msg('out', 'Another angle', '2026-12-04T15:30:00Z');
-  assert.equal(decideForThread(thread([first, f1, f2]), new Date('2026-12-08T15:30:00Z'), null).followUpStep, 3);
-  const f3 = msg('out', 'Last one', '2026-12-08T15:30:00Z');
-  assert.equal(decideForThread(thread([first, f1, f2, f3]), new Date('2026-12-20T15:30:00Z'), null).kind, 'none');
+  const d7 = decideForThread(thread([first, f1, f2]), new Date('2026-12-08T15:30:00Z'), null);
+  assert.equal(d7.kind, 'none', 'sem seguimento no dia 7');
+  assert.match(d7.reasons.join(' '), /dia 1 e dia 3/);
+  assert.equal(decideForThread(thread([first, f1, f2]), new Date('2026-12-20T15:30:00Z'), null).kind, 'none');
 });
 
 test('SMS que falhou não recebe seguimento', () => {

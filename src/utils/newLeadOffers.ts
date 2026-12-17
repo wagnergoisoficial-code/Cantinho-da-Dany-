@@ -11,6 +11,7 @@ import {
   extractAdCode,
 } from './facebookLeads';
 import { buildMessengerFormQuote } from './messengerFormLead';
+import { TEAM_LINE_EN, TEAM_LINE_PT } from './messageBuilder';
 import { buildFirstSmsDraft, normalizeUsPhone } from './smsInbox';
 import { isTestLead, isTestPhone } from './testLead';
 import { AvailabilityBridge, computeLeadAvailability } from './leadAvailability';
@@ -63,15 +64,35 @@ export function buildNoPriceTexts(english: string, portuguese: string): { en: st
   const helloPt = firstParagraph(portuguese);
   const daysEn = lastQuestion(english, /(?:Would you prefer|Which day)[^?$]*\?/g);
   const daysPt = lastQuestion(portuguese, /(?:Qual dia|Você prefere)[^?$]*\?/g);
+  // Treinamento da Lorena: mesmo sem preço, fala do presente e da equipe, e faz UMA pergunta.
+  const giftEn = /inside of (?:your|the) oven as a gift/i.test(english)
+    ? 'Your first regular cleaning includes the inside of the oven as a gift.'
+    : '';
+  const giftPt = /forno por dentro/i.test(portuguese) ? 'Sua primeira limpeza regular inclui o forno por dentro de presente.' : '';
+  const team = /My team, trained by me/.test(english);
   const en = [
     helloEn,
-    ['To give you the exact price, how many bedrooms and bathrooms does your home have?', daysEn].filter(Boolean).join(' '),
+    [
+      giftEn,
+      team ? TEAM_LINE_EN : '',
+      'To give you the exact price, how many bedrooms and bathrooms does your home have?',
+      team ? '' : daysEn,
+    ]
+      .filter(Boolean)
+      .join(' '),
   ]
     .filter(Boolean)
     .join('\n\n');
   const pt = [
     helloPt,
-    ['Para te passar o preço certo, quantos quartos e banheiros tem a sua casa?', daysPt].filter(Boolean).join(' '),
+    [
+      giftPt,
+      team ? TEAM_LINE_PT : '',
+      'Para te passar o preço certo, quantos quartos e banheiros tem a sua casa?',
+      team ? '' : daysPt,
+    ]
+      .filter(Boolean)
+      .join(' '),
   ]
     .filter(Boolean)
     .join('\n\n');

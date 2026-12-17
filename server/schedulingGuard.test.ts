@@ -90,19 +90,19 @@ test('DEBBIE, conversa inteira: em cada mensagem dela, o agente novo nunca repet
     assert.ok(!/2,000/.test(r.en), `${where} repetiu 2,000: ${r.en}`);
     assert.ok((r.en.match(/\?/g) || []).length <= 1, `${where}: mais de 1 pergunta`);
     assert.equal(wrongNameIn(r.en, 'Debbie'), '', `${where}: nome errado`);
-    assert.match(r.en, /^(?:Perfect|Sorry for the back and forth), Debbie\. Scheduled /, `${where}: ${r.en}`);
+    assert.match(r.en, /^(?:Perfect|Sorry for the back and forth), Debbie(?:, thank you so much!|\.) Scheduled /, `${where}: ${r.en}`);
     assert.ok(r.urgentPt, `${where}: a Dany é avisada na hora`);
   }
   assert.ok(sentByNewAgent.length >= 4, 'respondeu em todas as mensagens dela');
   // Primeira resposta: logo depois de "Thursday at 10".
-  assert.equal(sentByNewAgent[0], 'Perfect, Debbie. Scheduled Thursday at 10am. Can you send me your address, please?');
+  assert.equal(sentByNewAgent[0], 'Perfect, Debbie, thank you so much! Scheduled Thursday at 10am. Can you send me your address, please?');
   // Ultimato: desculpa uma vez, confirma as duas opções dela e pede o endereço.
   assert.equal(
     sentByNewAgent[sentByNewAgent.length - 2],
     'Sorry for the back and forth, Debbie. Scheduled Thursday at 10am (Friday at 10am as a backup). Can you send me your address, please?'
   );
   // "Yes" para a proposta de sexta 9:30: fechamento da regra 7.
-  assert.equal(sentByNewAgent[sentByNewAgent.length - 1], 'Perfect, Debbie. Scheduled Friday at 9:30am (Thursday at 10am as a backup). Can you send me your address, please?');
+  assert.equal(sentByNewAgent[sentByNewAgent.length - 1], 'Perfect, Debbie, thank you so much! Scheduled Friday at 9:30am (Thursday at 10am as a backup). Can you send me your address, please?');
 });
 
 test('DEBBIE, daqui para frente: depois de confirmar, o agente não manda a mesma confirmação de novo (a Dany assume)', () => {
@@ -164,7 +164,7 @@ test('regra 7: com endereço já dado, confirma sem pedir endereço', () => {
   const out = [`Hi Ann. ${ASK}`];
   const st = analyzeConversation(['12 Oak St, Waterbury CT 06708', 'Friday at 9:30'], out);
   const r = applySchedulingGuard(`Hi Ann! ${ASK}`, '', st, out, 'Ann', 'Friday at 9:30');
-  assert.equal(r.en, 'Perfect, Ann. Scheduled Friday at 9:30am. Dany will text you the confirmation shortly.');
+  assert.equal(r.en, "Perfect, Ann, thank you so much! Scheduled Friday at 9:30am. You're all set, see you then!");
 });
 
 test('marcou antes e agora pergunta outra coisa: responde a pergunta, sem forçar confirmação', () => {
@@ -204,7 +204,7 @@ test('DEBBIE 19:01: depois que ela mandou o endereço, nunca pergunta dia e hora
     ],
   });
   const r2 = applySchedulingGuard(OLD_ROBOT, '', st2, out2, 'Debbie', 'Apt. 1-404 Bristol');
-  assert.equal(r2.en, 'Perfect, Debbie. Scheduled Friday at 9:30am. Dany will text you the confirmation shortly.');
+  assert.equal(r2.en, "Perfect, Debbie, thank you so much! Scheduled Friday at 9:30am. You're all set, see you then!");
   assert.ok(r2.urgentPt);
 });
 
