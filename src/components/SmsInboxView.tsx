@@ -40,7 +40,6 @@ import {
   buildSmsHistoryTurns,
   findLeadForPhone,
   findRecentSameOutbound,
-  findRepeatedOutbound,
   SMS_DELIVERY_LABELS,
   smsDeliveryState,
   formatUsPhone,
@@ -605,7 +604,6 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
   // Mesma mensagem já enviada para este número nas últimas 24 h: só envia de novo
   // se a pessoa marcar que quer repetir (evita SMS duplicado por clique repetido).
   const sameRecent = useMemo(() => findRecentSameOutbound(thread, replyEn), [thread, replyEn]);
-  const repeatedGroups = useMemo(() => findRepeatedOutbound(thread), [thread]);
   const lastFailure = useMemo(() => lastSmsFailureAdvice(thread.messages), [thread.messages]);
   // Texto pronto (da calculadora ou escrito) que ainda não saiu: avisa antes de fechar.
   const hasUnsentText = replyEn.trim().length > 0 && !isSending;
@@ -927,21 +925,7 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
         </div>
       )}
 
-      {repeatedGroups.length > 0 && (
-        <div className="mx-4 mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <div>
-            <p className="font-semibold">Mensagem repetida para este número (últimos 7 dias).</p>
-            {repeatedGroups.map((g) => (
-              <p key={g[0].sid}>
-                {g.length} vezes o mesmo texto: {g.map((m) => formatWhen(m.at)).join(', ')}. Confira antes de
-                enviar outra.
-              </p>
-            ))}
-          </div>
-        </div>
-      )}
-
+      {/* Wagner (18/12): sem aviso amarelo de texto repetido na tela. A trava de mensagem igual continua no envio. */}
       {/* Mensagens */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-slate-50/60 max-h-[420px]">
         {thread.messages.map((m) => {
