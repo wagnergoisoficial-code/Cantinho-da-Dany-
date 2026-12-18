@@ -346,6 +346,7 @@ export async function googleCalendarLogout(): Promise<void> {
   clearGoogleCalendarAccessToken();
   if (serverCalendarState.connected) {
     serverCalendarState.connected = false;
+    notifyPermanentStatus();
     await apiFetch('/api/calendar/disconnect', { method: 'POST' }).catch(
       () => undefined
     );
@@ -407,6 +408,46 @@ function scheduleServerTokenRefresh(expiresAt: number): void {
   }
 }
 
+// Aviso visível no cartão da agenda: diz se a conexão fixa está ligada
+// e, se não estiver, o que falta (assim uma foto da tela mostra a causa).
+export interface PermanentCalendarStatus {
+  checked: boolean;
+  configured: boolean;
+  connected: boolean;
+  calendarEmail: string | null;
+  reconnectReason: string | null;
+}
+
+let lastReconnectReason: string | null = null;
+const permanentStatusListeners = new Set<() => void>();
+
+function notifyPermanentStatus(): void {
+  permanentStatusListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignora
+    }
+  });
+}
+
+export function getPermanentCalendarStatus(): PermanentCalendarStatus {
+  return {
+    checked: serverCalendarState.checked,
+    configured: serverCalendarState.configured,
+    connected: serverCalendarState.connected,
+    calendarEmail: serverCalendarState.calendarEmail,
+    reconnectReason: lastReconnectReason,
+  };
+}
+
+export function subscribePermanentCalendarStatus(fn: () => void): () => void {
+  permanentStatusListeners.add(fn);
+  return () => {
+    permanentStatusListeners.delete(fn);
+  };
+}
+
 export function isPermanentCalendarConnectionActive(): boolean {
   return serverCalendarState.connected;
 }
@@ -430,6 +471,7 @@ async function loadServerCalendarStatus(): Promise<void> {
     serverCalendarState.connected = Boolean(data.configured && data.connected);
     serverCalendarState.clientId = (data.clientId || '').trim();
     serverCalendarState.calendarEmail = data.calendarEmail || null;
+    notifyPermanentStatus();
   } catch {
     // Sem servidor: continua no modo manual.
   }
@@ -463,8 +505,11 @@ export function restoreServerCalendarToken(
         body: JSON.stringify({ force }),
       });
       if (response.status === 409) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        lastReconnectReason = body.error || 'O Google desligou a conexão da agenda.';
         serverCalendarState.connected = false;
         stopServerTokenTimer();
+        notifyPermanentStatus();
         return false;
       }
       if (!response.ok) {
@@ -551,6 +596,8 @@ function requestPermanentConnectionViaGis(): Promise<CalendarSignInResult> | nul
               }
               serverCalendarState.connected = true;
               serverCalendarState.calendarEmail = data.calendarEmail || null;
+              lastReconnectReason = null;
+              notifyPermanentStatus();
               if (settled) return;
               settled = true;
               isSigningIn = false;
