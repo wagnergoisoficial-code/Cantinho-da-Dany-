@@ -363,7 +363,9 @@ const serverCalendarState: {
   connected: boolean;
   clientId: string;
   calendarEmail: string | null;
+  storeError: string | null;
 } = {
+  storeError: null,
   checked: false,
   configured: false,
   connected: false,
@@ -411,6 +413,11 @@ export function isPermanentCalendarConnectionActive(): boolean {
   return serverCalendarState.connected;
 }
 
+/** Erro do banco do servidor ao ler a autorização da agenda (ou null). */
+export function getServerCalendarStoreError(): string | null {
+  return serverCalendarState.storeError;
+}
+
 export function getPermanentCalendarEmail(): string | null {
   return serverCalendarState.connected ? serverCalendarState.calendarEmail : null;
 }
@@ -424,7 +431,17 @@ async function loadServerCalendarStatus(): Promise<void> {
       connected?: boolean;
       clientId?: string;
       calendarEmail?: string | null;
+      storeError?: string;
     };
+    if (data.storeError) {
+      console.error('Agenda: servidor não conseguiu ler a autorização:', data.storeError);
+    }
+    serverCalendarState.storeError = data.storeError || null;
+    if (data.storeError && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('dany-calendar-store-error', { detail: data.storeError })
+      );
+    }
     serverCalendarState.checked = true;
     serverCalendarState.configured = Boolean(data.configured && data.clientId);
     serverCalendarState.connected = Boolean(data.configured && data.connected);
@@ -538,15 +555,30 @@ function requestPermanentConnectionViaGis(): Promise<CalendarSignInResult> | nul
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ code: response.code }),
               });
-              const data = (await result.json().catch(() => ({}))) as {
+              const rawText = await result.text().catch(() => '');
+              let parsed: unknown = {};
+              try {
+                parsed = rawText ? JSON.parse(rawText) : {};
+              } catch {
+                parsed = {};
+              }
+              const data = parsed as {
                 accessToken?: string;
                 expiresAt?: number;
                 calendarEmail?: string | null;
                 error?: string;
               };
               if (!result.ok || !data.accessToken) {
+                // Mostra o código do servidor para saber a causa pela foto da tela.
+                const detail = result.ok
+                  ? 'o servidor respondeu sem token'
+                  : `servidor respondeu ${result.status}${
+                      rawText && !rawText.trim().startsWith('{')
+                        ? ' (não era resposta do app)'
+                        : ''
+                    }`;
                 throw new Error(
-                  data.error || 'Não foi possível conectar a agenda.'
+                  data.error || `Não foi possível conectar a agenda (${detail}).`
                 );
               }
               serverCalendarState.connected = true;
