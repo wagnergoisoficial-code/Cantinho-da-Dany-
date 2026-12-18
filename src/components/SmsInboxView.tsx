@@ -606,6 +606,14 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
   // se a pessoa marcar que quer repetir (evita SMS duplicado por clique repetido).
   const sameRecent = useMemo(() => findRecentSameOutbound(thread, replyEn), [thread, replyEn]);
   const repeatedGroups = useMemo(() => findRepeatedOutbound(thread), [thread]);
+  const latestRepeat = useMemo(
+    () =>
+      repeatedGroups.reduce<(typeof repeatedGroups)[number] | null>(
+        (best, g) => (!best || g[g.length - 1].at > best[best.length - 1].at ? g : best),
+        null
+      ),
+    [repeatedGroups]
+  );
   const lastFailure = useMemo(() => lastSmsFailureAdvice(thread.messages), [thread.messages]);
   // Texto pronto (da calculadora ou escrito) que ainda não saiu: avisa antes de fechar.
   const hasUnsentText = replyEn.trim().length > 0 && !isSending;
@@ -927,18 +935,14 @@ const ConversationPane: React.FC<ConversationPaneProps> = ({
         </div>
       )}
 
-      {repeatedGroups.length > 0 && (
-        <div className="mx-4 mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex gap-2">
+      {latestRepeat && (
+        // Wagner (18/12): o aviso ocupava a tela inteira no número de testes. Agora 1 linha: só a última repetição.
+        <div className="mx-4 mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex gap-2 items-center">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <div>
-            <p className="font-semibold">Mensagem repetida para este número (últimos 7 dias).</p>
-            {repeatedGroups.map((g) => (
-              <p key={g[0].sid}>
-                {g.length} vezes o mesmo texto: {g.map((m) => formatWhen(m.at)).join(', ')}. Confira antes de
-                enviar outra.
-              </p>
-            ))}
-          </div>
+          <p>
+            Texto repetido {latestRepeat.length}x ({latestRepeat.map((m) => formatWhen(m.at)).join(', ')}).
+            {repeatedGroups.length > 1 ? ` +${repeatedGroups.length - 1} antigas.` : ''} Confira antes de enviar.
+          </p>
         </div>
       )}
 
