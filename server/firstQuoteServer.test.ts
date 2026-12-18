@@ -65,7 +65,7 @@ test('servidor monta a mesma 1ª mensagem com preço, brinde, origem e STOP', as
   assert.match(o.textEn, /3-bedroom/);
   assert.match(o.textEn, /\$\d+/);
   assert.match(o.textEn, /first regular cleaning starts at \$\d+, and I include the inside of the oven as a gift/);
-  assert.match(o.textEn, /My team, trained by me, brings all supplies and equipment/);
+  assert.doesNotMatch(o.textEn, /trained by me|supplies|equipment/, 'Wagner 18/12: sem equipe/equipamentos');
   assert.equal((o.textEn.match(/\?/g) || []).length, 1, 'uma pergunta só');
   assert.doesNotMatch(o.textEn, /fridge/);
   assert.match(o.textEn, /Reply STOP to opt out\.$/);
@@ -73,13 +73,16 @@ test('servidor monta a mesma 1ª mensagem com preço, brinde, origem e STOP', as
   assert.equal(o.warning, '');
 });
 
-test('sem quartos/banheiros: mensagem SEM preço, pergunta o tamanho e avisa', async () => {
+test('sem quartos/banheiros: preço "a partir de" da menor casa (Configurações), pergunta o tamanho e avisa', async () => {
   const config = await defaultConfig();
   const r = buildServerFirstOffers({ leads: [lead({ answers: [] })], config, promotions: DEFAULT_PROMOTIONS, calendarEvents: null, now: NOW });
   const o = r.offers[0];
   assert.equal(o.noPrice, true);
-  assert.doesNotMatch(o.textEn, /\$/);
-  assert.doesNotMatch(o.textPt, /\$/);
+  const start = (o.context as Record<string, unknown>).startingPriceFrom1Bedroom as number;
+  assert.ok(start > 0, 'tem preço inicial');
+  assert.match(o.textEn, new RegExp(`starts at \\$${start} for a 1-bedroom home`));
+  assert.equal(new Set(o.textEn.match(/\$\d+/g)).size, 1, 'um valor só');
+  assert.match(o.textPt, new RegExp(`a partir de \\$${start} para uma casa de 1 quarto`));
   assert.match(o.textEn, /how many bedrooms and bathrooms/);
   assert.match(o.textEn, /Facebook ad/);
   assert.match(o.textEn, /Reply STOP to opt out\.$/);

@@ -1406,7 +1406,11 @@ function parseRoomCount(raw) {
     return 4;
   }
   const numMatch = trimmed.match(/\d+/);
-  if (!numMatch) return null;
+  if (!numMatch) {
+    const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, um: 1, uma: 1, dois: 2, duas: 2, "tr\xEAs": 3, tres: 3, quatro: 4, cinco: 5 };
+    const w = trimmed.toLowerCase().match(/[a-zçê]+/);
+    return w && words[w[0]] ? words[w[0]] : null;
+  }
   const val = parseInt(numMatch[0], 10);
   if (!Number.isFinite(val) || val <= 0) return null;
   return val;
@@ -1984,8 +1988,8 @@ var QUOTE_WORD_LIMIT = 60;
 var QUOTE_WORD_LIMIT_WITH_GIFT = 72;
 var QUOTE_WORD_LIMIT_WARM = 85;
 var WARM_HEART = "\u{1F49B}";
-var TEAM_LINE_EN = "My team, trained by me, brings all supplies and equipment, so you don't need to worry about anything.";
-var TEAM_LINE_PT = "Minha equipe, treinada por mim, leva todos os produtos e equipamentos, ent\xE3o voc\xEA n\xE3o precisa se preocupar com nada.";
+var TEAM_LINE_EN = "We take care of everything from start to finish, so you can just relax and enjoy your clean home.";
+var TEAM_LINE_PT = "A gente cuida de tudo do come\xE7o ao fim, para voc\xEA s\xF3 relaxar e aproveitar a casa limpa.";
 function pickWithinWordLimit(candidates, maxWords = 60) {
   for (const candidate of candidates) {
     if (countWords(candidate) <= maxWords) {
@@ -2330,6 +2334,56 @@ function buildMessengerFormQuote(formText, config, receivedAt, fallbackName = ""
     finalRecurringPrice,
     missingHouseSize: missing.has("selectedTierId")
   };
+}
+
+// src/utils/sameContactLeads.ts
+var TOPICS = [
+  /bedroom|\bbeds?\b|quarto/i,
+  /bathroom|\bbaths?\b|banheiro/i,
+  /when\b|preferred\s+date|data/i,
+  /how\s+often|frequen/i
+];
+function contactKeys(l) {
+  const keys = [];
+  const digits = (l.phone || "").replace(/\D/g, "").slice(-10);
+  if (digits.length === 10) keys.push(`p:${digits}`);
+  const email = (l.email || "").trim().toLowerCase();
+  if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) keys.push(`e:${email}`);
+  return keys;
+}
+function hasTopic(answers, re) {
+  return answers.some((a) => re.test(a.question) && String(a.answer || "").trim() !== "");
+}
+function hasHouseSize(l) {
+  return hasTopic(l.answers || [], TOPICS[0]) || hasTopic(l.answers || [], TOPICS[1]);
+}
+function mergeSameContactLeads(leads) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const l of leads) {
+    for (const k of contactKeys(l)) {
+      const g = groups.get(k) || [];
+      g.push(l);
+      groups.set(k, g);
+    }
+  }
+  const merged = leads.map((l) => {
+    const siblings = /* @__PURE__ */ new Set();
+    for (const k of contactKeys(l)) for (const s of groups.get(k) || []) if (s !== l) siblings.add(s);
+    if (siblings.size === 0) return l;
+    const answers = [...l.answers || []];
+    for (const re of TOPICS) {
+      if (hasTopic(answers, re)) continue;
+      for (const s of siblings) {
+        const found = (s.answers || []).find((a) => re.test(a.question) && String(a.answer || "").trim() !== "");
+        if (found) {
+          answers.push({ ...found });
+          break;
+        }
+      }
+    }
+    return answers.length === (l.answers || []).length ? l : { ...l, answers };
+  });
+  return merged.map((l, i) => ({ l, i })).sort((a, b) => Number(hasHouseSize(b.l)) - Number(hasHouseSize(a.l)) || a.i - b.i).map((x) => x.l);
 }
 
 // src/utils/smsInbox.ts
@@ -3540,37 +3594,40 @@ var NO_PRICE_WARNING = "SEM PRE\xC7O: o formul\xE1rio n\xE3o trouxe quartos/banh
 function firstParagraph(text) {
   return (text.split(/\n\s*\n/)[0] || "").trim();
 }
-function lastQuestion(text, re) {
-  const found = text.match(re);
-  return found ? found[found.length - 1].trim() : "";
-}
-function buildNoPriceTexts(english, portuguese) {
+function buildNoPriceTexts(english, portuguese, startingPrice = null, startingLabel = "1-bedroom") {
   const helloEn = firstParagraph(english);
   const helloPt = firstParagraph(portuguese);
-  const daysEn = lastQuestion(english, /(?:Would you prefer|Which day)[^?$]*\?/g);
-  const daysPt = lastQuestion(portuguese, /(?:Qual dia|Você prefere)[^?$]*\?/g);
-  const giftEn = /inside of (?:your|the) oven as a gift/i.test(english) ? "Your first regular cleaning includes the inside of the oven as a gift." : "";
-  const giftPt = /forno por dentro/i.test(portuguese) ? "Sua primeira limpeza regular inclui o forno por dentro de presente." : "";
-  const team = /My team, trained by me/.test(english);
+  const oven = /inside of (?:your|the) oven as a gift/i.test(english);
+  const ovenPt = /forno por dentro/i.test(portuguese);
+  const hasStart = Number.isFinite(startingPrice) && startingPrice > 0;
+  const labelPt = startingLabel.replace(/^(\d+)-bedroom$/, (_m, n) => `${n} ${n === "1" ? "quarto" : "quartos"}`);
   const en = [
     helloEn,
     [
-      giftEn,
-      team ? TEAM_LINE_EN : "",
-      "To give you the exact price, how many bedrooms and bathrooms does your home have?",
-      team ? "" : daysEn
+      hasStart ? `Our first regular cleaning starts at $${startingPrice} for a ${startingLabel} home${oven ? ", and I include the inside of the oven as a gift" : ""}.` : oven ? "Your first regular cleaning includes the inside of the oven as a gift." : "",
+      "To give you the exact price, how many bedrooms and bathrooms does your home have?"
     ].filter(Boolean).join(" ")
   ].filter(Boolean).join("\n\n");
   const pt = [
     helloPt,
     [
-      giftPt,
-      team ? TEAM_LINE_PT : "",
-      "Para te passar o pre\xE7o certo, quantos quartos e banheiros tem a sua casa?",
-      team ? "" : daysPt
+      hasStart ? `Nossa primeira limpeza regular fica a partir de $${startingPrice} para uma casa de ${labelPt}${ovenPt ? ", e eu incluo o forno por dentro de presente" : ""}.` : ovenPt ? "Sua primeira limpeza regular inclui o forno por dentro de presente." : "",
+      "Para te passar o pre\xE7o certo, quantos quartos e banheiros tem a sua casa?"
     ].filter(Boolean).join(" ")
   ].filter(Boolean).join("\n\n");
   return { en, pt };
+}
+function startingPriceFor(formText, config, createdAt, name, overrides) {
+  try {
+    const text = `${formText}
+How many bedrooms?: 1
+How many bathrooms?: 1`;
+    const q = buildMessengerFormQuote(text, config, createdAt, name, overrides);
+    if (q.missingHouseSize) return null;
+    return Number.isFinite(q.finalPrimaryPrice) && q.finalPrimaryPrice > 0 ? q.finalPrimaryPrice : null;
+  } catch {
+    return null;
+  }
 }
 function originFor(lead) {
   if (lead.origin !== "site") return "Facebook";
@@ -3580,7 +3637,7 @@ function originFor(lead) {
 }
 function buildNewLeadOffers(leads, marks, config, now = Date.now(), calendar = null) {
   const out = [];
-  for (const lead of leads) {
+  for (const lead of mergeSameContactLeads(leads)) {
     if (isTestLead(lead) || marks[lead.id]?.mark === "dispensado") continue;
     const created = Date.parse(lead.createdAt);
     if (!Number.isFinite(created) || now - created > MAX_AGE_MS) continue;
@@ -3602,8 +3659,10 @@ function buildNewLeadOffers(leads, marks, config, now = Date.now(), calendar = n
       if (!quote.english.trim()) continue;
       const priceOk = Number.isFinite(quote.finalPrimaryPrice) && quote.finalPrimaryPrice > 0;
       const noPrice = quote.missingHouseSize || !priceOk;
-      const texts = noPrice ? buildNoPriceTexts(quote.english, quote.portuguese) : { en: quote.english, pt: quote.portuguese };
-      if (!texts.en.trim() || noPrice && /\$\s*\d/.test(texts.en)) continue;
+      const startingPrice = noPrice ? startingPriceFor(formText, config, lead.createdAt, lead.name, overrides) : null;
+      const texts = noPrice ? buildNoPriceTexts(quote.english, quote.portuguese, startingPrice) : { en: quote.english, pt: quote.portuguese };
+      if (!texts.en.trim()) continue;
+      if (noPrice && (texts.en.match(/\$\s*\d+/g) || []).some((v) => Number(v.replace(/\D/g, "")) !== startingPrice)) continue;
       const dates = resolveDateOptionsWithDeadline(
         quote.input.city,
         config.cityFixedDays,
@@ -3629,7 +3688,10 @@ function buildNewLeadOffers(leads, marks, config, now = Date.now(), calendar = n
           adCode: quote.input.adCode || "",
           city: quote.input.city || "",
           cityAlreadyServed: isCityInServedList(quote.input.city || "", config.servedCities),
-          houseLabel: config.tiers?.find((t) => t.id === quote.input.selectedTierId)?.label || "",
+          // Caso Bryant (17/12): sem tamanho, a calculadora usa a casa padrão (2q/2b) e a IA
+          // falava "2 bedrooms / 2 bathrooms" sem ela ter dito. Sem tamanho = rótulo vazio.
+          houseLabel: noPrice ? "" : config.tiers?.find((t) => t.id === quote.input.selectedTierId)?.label || "",
+          houseSizeUnknown: noPrice,
           serviceType: SERVICE_TYPE_LABELS[quote.input.serviceType] || "",
           isRecurring: !noPrice && quote.finalRecurringPrice !== null,
           frequency: quote.finalRecurringPrice !== null && quote.input.frequency ? FREQUENCY_LABELS[quote.input.frequency] : null,
@@ -3637,6 +3699,8 @@ function buildNewLeadOffers(leads, marks, config, now = Date.now(), calendar = n
           notes: quote.input.notes || "",
           stage: "Novo",
           priceAlreadySent: !noPrice,
+          // Sem tamanho: o "a partir de" que já foi na 1ª mensagem (menor casa, das Configurações).
+          startingPriceFrom1Bedroom: noPrice ? startingPrice : null,
           finalPricePrimary: noPrice ? 0 : quote.finalPrimaryPrice,
           finalPriceRecurring: noPrice ? null : quote.finalRecurringPrice,
           recurringPriceStatus: noPrice || quote.finalRecurringPrice === null ? "not_applicable" : "available",

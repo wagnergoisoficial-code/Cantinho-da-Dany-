@@ -11,7 +11,7 @@ import {
   extractAdCode,
 } from './facebookLeads';
 import { buildMessengerFormQuote } from './messengerFormLead';
-import { TEAM_LINE_EN, TEAM_LINE_PT } from './messageBuilder';
+import { mergeSameContactLeads } from './sameContactLeads';
 import { buildFirstSmsDraft, normalizeUsPhone } from './smsInbox';
 import { isTestLead, isTestPhone } from './testLead';
 import { AvailabilityBridge, computeLeadAvailability } from './leadAvailability';
@@ -55,28 +55,32 @@ function lastQuestion(text: string, re: RegExp): string {
 }
 
 /**
- * Faltou quartos/banheiros: em vez de inventar um preço (a calculadora usaria o
- * tamanho padrão), a 1ª mensagem cumprimenta, diz de onde veio o pedido, pergunta
- * o tamanho da casa e já oferece os dias. Nunca leva valor em dólar.
+ * Faltou quartos/banheiros: a calculadora não inventa o tamanho. A 1ª mensagem
+ * cumprimenta, dá o preço "a partir de" da MENOR casa (das Configurações, ex.:
+ * 1 quarto a partir de $100) e pergunta o tamanho para o valor exato.
+ * Sem preço inicial válido, só pergunta o tamanho (nunca inventa valor).
  */
-export function buildNoPriceTexts(english: string, portuguese: string): { en: string; pt: string } {
+export function buildNoPriceTexts(
+  english: string,
+  portuguese: string,
+  startingPrice: number | null = null,
+  startingLabel = '1-bedroom'
+): { en: string; pt: string } {
   const helloEn = firstParagraph(english);
   const helloPt = firstParagraph(portuguese);
-  const daysEn = lastQuestion(english, /(?:Would you prefer|Which day)[^?$]*\?/g);
-  const daysPt = lastQuestion(portuguese, /(?:Qual dia|Você prefere)[^?$]*\?/g);
-  // Treinamento da Lorena: mesmo sem preço, fala do presente e da equipe, e faz UMA pergunta.
-  const giftEn = /inside of (?:your|the) oven as a gift/i.test(english)
-    ? 'Your first regular cleaning includes the inside of the oven as a gift.'
-    : '';
-  const giftPt = /forno por dentro/i.test(portuguese) ? 'Sua primeira limpeza regular inclui o forno por dentro de presente.' : '';
-  const team = /My team, trained by me/.test(english);
+  const oven = /inside of (?:your|the) oven as a gift/i.test(english);
+  const ovenPt = /forno por dentro/i.test(portuguese);
+  const hasStart = Number.isFinite(startingPrice) && (startingPrice as number) > 0;
+  const labelPt = startingLabel.replace(/^(\d+)-bedroom$/, (_m, n) => `${n} ${n === '1' ? 'quarto' : 'quartos'}`);
   const en = [
     helloEn,
     [
-      giftEn,
-      team ? TEAM_LINE_EN : '',
+      hasStart
+        ? `Our first regular cleaning starts at $${startingPrice} for a ${startingLabel} home${oven ? ', and I include the inside of the oven as a gift' : ''}.`
+        : oven
+          ? 'Your first regular cleaning includes the inside of the oven as a gift.'
+          : '',
       'To give you the exact price, how many bedrooms and bathrooms does your home have?',
-      team ? '' : daysEn,
     ]
       .filter(Boolean)
       .join(' '),
@@ -86,10 +90,12 @@ export function buildNoPriceTexts(english: string, portuguese: string): { en: st
   const pt = [
     helloPt,
     [
-      giftPt,
-      team ? TEAM_LINE_PT : '',
+      hasStart
+        ? `Nossa primeira limpeza regular fica a partir de $${startingPrice} para uma casa de ${labelPt}${ovenPt ? ', e eu incluo o forno por dentro de presente' : ''}.`
+        : ovenPt
+          ? 'Sua primeira limpeza regular inclui o forno por dentro de presente.'
+          : '',
       'Para te passar o preço certo, quantos quartos e banheiros tem a sua casa?',
-      team ? '' : daysPt,
     ]
       .filter(Boolean)
       .join(' '),
@@ -97,6 +103,21 @@ export function buildNoPriceTexts(english: string, portuguese: string): { en: st
     .filter(Boolean)
     .join('\n\n');
   return { en, pt };
+}
+
+/**
+ * Preço "a partir de" da menor casa (1 quarto, 1 banheiro) com as Configurações e
+ * promoções de hoje: o mesmo cálculo da calculadora, só trocando o tamanho.
+ */
+export function startingPriceFor(formText: string, config: PricingConfig, createdAt: string, name: string, overrides: Parameters<typeof buildMessengerFormQuote>[4]): number | null {
+  try {
+    const text = `${formText}\nHow many bedrooms?: 1\nHow many bathrooms?: 1`;
+    const q = buildMessengerFormQuote(text, config, createdAt, name, overrides);
+    if (q.missingHouseSize) return null;
+    return Number.isFinite(q.finalPrimaryPrice) && q.finalPrimaryPrice > 0 ? q.finalPrimaryPrice : null;
+  } catch {
+    return null;
+  }
 }
 
 function originFor(lead: FacebookLead): LeadOrigin {
@@ -114,7 +135,8 @@ export function buildNewLeadOffers(
   calendar: AvailabilityBridge | null = null
 ): NewLeadOffer[] {
   const out: NewLeadOffer[] = [];
-  for (const lead of leads) {
+  // Mesmo telefone/e-mail em 2 formulários (caso Daniel): junta quartos/banheiros e o com tamanho vem 1º.
+  for (const lead of mergeSameContactLeads(leads)) {
     if (isTestLead(lead) || marks[lead.id]?.mark === 'dispensado') continue;
     const created = Date.parse(lead.createdAt);
     if (!Number.isFinite(created) || now - created > MAX_AGE_MS) continue;
@@ -139,8 +161,11 @@ export function buildNewLeadOffers(
       if (!quote.english.trim()) continue;
       const priceOk = Number.isFinite(quote.finalPrimaryPrice) && quote.finalPrimaryPrice > 0;
       const noPrice = quote.missingHouseSize || !priceOk;
-      const texts = noPrice ? buildNoPriceTexts(quote.english, quote.portuguese) : { en: quote.english, pt: quote.portuguese };
-      if (!texts.en.trim() || (noPrice && /\$\s*\d/.test(texts.en))) continue;
+      const startingPrice = noPrice ? startingPriceFor(formText, config, lead.createdAt, lead.name, overrides) : null;
+      const texts = noPrice ? buildNoPriceTexts(quote.english, quote.portuguese, startingPrice) : { en: quote.english, pt: quote.portuguese };
+      if (!texts.en.trim()) continue;
+      // Sem tamanho, o único valor permitido é o "a partir de" da menor casa.
+      if (noPrice && (texts.en.match(/\$\s*\d+/g) || []).some((v) => Number(v.replace(/\D/g, '')) !== startingPrice)) continue;
       const dates = resolveDateOptionsWithDeadline(
         quote.input.city,
         config.cityFixedDays,
@@ -166,7 +191,10 @@ export function buildNewLeadOffers(
           adCode: quote.input.adCode || '',
           city: quote.input.city || '',
           cityAlreadyServed: isCityInServedList(quote.input.city || '', config.servedCities),
-          houseLabel: config.tiers?.find((t) => t.id === quote.input.selectedTierId)?.label || '',
+          // Caso Bryant (17/12): sem tamanho, a calculadora usa a casa padrão (2q/2b) e a IA
+          // falava "2 bedrooms / 2 bathrooms" sem ela ter dito. Sem tamanho = rótulo vazio.
+          houseLabel: noPrice ? '' : config.tiers?.find((t) => t.id === quote.input.selectedTierId)?.label || '',
+          houseSizeUnknown: noPrice,
           serviceType: SERVICE_TYPE_LABELS[quote.input.serviceType] || '',
           isRecurring: !noPrice && quote.finalRecurringPrice !== null,
           frequency: quote.finalRecurringPrice !== null && quote.input.frequency ? FREQUENCY_LABELS[quote.input.frequency] : null,
@@ -174,6 +202,8 @@ export function buildNewLeadOffers(
           notes: quote.input.notes || '',
           stage: 'Novo',
           priceAlreadySent: !noPrice,
+          // Sem tamanho: o "a partir de" que já foi na 1ª mensagem (menor casa, das Configurações).
+          startingPriceFrom1Bedroom: noPrice ? startingPrice : null,
           finalPricePrimary: noPrice ? 0 : quote.finalPrimaryPrice,
           finalPriceRecurring: noPrice ? null : quote.finalRecurringPrice,
           recurringPriceStatus: noPrice || quote.finalRecurringPrice === null ? 'not_applicable' : 'available',

@@ -41,6 +41,7 @@ import { supersedeContactedFirsts } from './autopilotFirst.ts';
 import { emailFooterProblem } from './emailRules.ts';
 import { decodeSlot, findAgendaMismatch, type CalendarEventLike } from './agendaCheck.ts';
 import { firstNameFromGreeting } from './schedulingGuard.ts';
+import { looksLikeMessengerForm } from './messengerFormLeads.ts';
 
 export const DEFAULT_AUTO_SEND_DELAY_MS = 2 * 60_000;
 
@@ -294,6 +295,12 @@ async function tick(deps: AutopilotDeps): Promise<TickResult> {
       if (decision.kind === 'followup' || decision.kind === 'failed') continue;
       const lastIn = [...thread.messages].reverse().find((m) => m.direction === 'in');
       if (!lastIn || now.getTime() - Date.parse(lastIn.at) > MESSENGER_REPLY_WINDOW_MS) continue;
+      // Caso Daniel (18/12): o formulário do anúncio que chega pelo Messenger NÃO é conversa.
+      // A 1ª mensagem (por SMS) já responde a ele; responder aqui também = 2 mensagens.
+      if (decision.kind !== 'stop' && looksLikeMessengerForm(lastIn.body || '')) {
+        handledUpdates[thread.phone] = decision.basedOnSid;
+        continue;
+      }
     }
     result.decisions += 1;
 

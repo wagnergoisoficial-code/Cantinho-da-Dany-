@@ -112,24 +112,23 @@ import { decideForThread, CANCEL_REASON } from './autopilotRules.ts';
 import { cleanOutgoingText } from './outgoingGuard.ts';
 import { SALES_PLAYBOOK_PROMPT } from './salesPlaybook.ts';
 
-test('Lorena: 1ª mensagem com preço "starts at", forno de presente, equipe e UMA pergunta', async () => {
+test('Lorena: 1ª mensagem com preço "starts at", forno de presente, sem equipe, UMA pergunta', async () => {
   const config = await defaultConfig();
   const o = buildServerFirstOffers({ leads: [sarah], config, promotions: DEFAULT_PROMOTIONS, calendarEvents: null, now: NOW }).offers[0];
   assert.match(o.textEn, /^Hi Sarah, this is Dany from Dany Clean Pro \u{1F49B} Thank you so much for reaching out on our website!/u);
   assert.match(o.textEn, /your first regular cleaning starts at \$190, and I include the inside of the oven as a gift\./);
-  assert.match(o.textEn, /My team, trained by me, brings all supplies and equipment, so you don't need to worry about anything\./);
+  assert.doesNotMatch(o.textEn, /trained by me|supplies|equipment/);
   assert.match(o.textEn, /or is another day better\?/);
   assert.equal((o.textEn.match(/\?/g) || []).length, 1);
   assert.doesNotMatch(o.textEn, /fridge|2,000|deep clean|call/i);
 });
 
-test('Lorena: sem quartos/banheiros, ainda fala do presente e da equipe, e pergunta só o tamanho', async () => {
+test('Lorena: sem quartos/banheiros, preço a partir de 1 quarto, presente, e pergunta só o tamanho', async () => {
   const config = await defaultConfig();
   const o = buildServerFirstOffers({ leads: [{ ...sarah, answers: [] } as FacebookLeadDto], config, promotions: DEFAULT_PROMOTIONS, calendarEvents: null, now: NOW }).offers[0];
   assert.equal(o.noPrice, true);
-  assert.doesNotMatch(o.textEn, /\$/);
-  assert.match(o.textEn, /inside of the oven as a gift/);
-  assert.match(o.textEn, /My team, trained by me/);
+  assert.match(o.textEn, /starts at \$\d+ for a 1-bedroom home, and I include the inside of the oven as a gift\./);
+  assert.doesNotMatch(o.textEn, /trained by me|supplies|equipment/);
   assert.equal((o.textEn.match(/\?/g) || []).length, 1);
 });
 
