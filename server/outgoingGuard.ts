@@ -60,13 +60,26 @@ export function offersCall(sentence: string): boolean {
   return CALL_OFFER.test(sentence);
 }
 
+/**
+ * Wagner (18/12): não falar de equipe treinada, de levar produtos/equipamentos nem de
+ * quantas casas a Dany já limpou. A frase sai (a resposta curta "we bring everything" fica).
+ */
+const TEAM_CLAIM =
+  /\b(?:trained by (?:me|dany|her|us)|treinad[ao]s? (?:por mim|pela dany|por ela)|(?:brings?|bringing|will bring|leva|levamos|traz|trazemos)\s+(?:all\s+|todos os\s+|the\s+|our own\s+|their own\s+|os\s+)?(?:(?:cleaning\s+)?supplies|equipment|produtos|equipamentos))/i;
+const CLEANED_COUNT =
+  /\b(?:cleaned|limpou|limpamos|j[aá] limpou)\b[^.!?]*\b(?:\d{3,}|\d{1,3}(?:[.,]\d{3})+|(?:one|two|three|four|five|ten|hundreds|thousands)\s+(?:thousand|of))\b|\b(?:one|two|three|four|five|ten)\s+thousand\s+(?:[a-z'’-]+\s+){0,2}(?:homes|houses|cleanings|clients)\b/i;
+
+export function hasTeamOrCountClaim(sentence: string): boolean {
+  return TEAM_CLAIM.test(sentence || '') || CLEANED_COUNT.test(sentence || '');
+}
+
 export function cleanOutgoingText(text: string): string {
   if (!text) return text;
   return text
     .split('\n')
     .map((line) =>
       splitSentences(line)
-        .filter((s) => !hasInventedNumber(s) && !offersCall(s))
+        .filter((s) => !hasInventedNumber(s) && !offersCall(s) && !hasTeamOrCountClaim(s))
         .map(fixSentence)
         .join(' ')
         .replace(/[ \t]{2,}/g, ' ')

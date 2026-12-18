@@ -171,8 +171,9 @@ export const QUOTE_WORD_LIMIT_WITH_GIFT = 72;
 export const QUOTE_WORD_LIMIT_WARM = 85;
 /** Único emoji permitido, só na 1ª mensagem fixa (exemplo da Lorena). */
 export const WARM_HEART = '\u{1F49B}';
-export const TEAM_LINE_EN = "My team, trained by me, brings all supplies and equipment, so you don't need to worry about anything.";
-export const TEAM_LINE_PT = 'Minha equipe, treinada por mim, leva todos os produtos e equipamentos, então você não precisa se preocupar com nada.';
+// Wagner (18/12): no lugar de "equipe treinada por mim leva produtos e equipamentos", a frase aprovada.
+export const TEAM_LINE_EN = 'We take care of everything from start to finish, so you can just relax and enjoy your clean home.';
+export const TEAM_LINE_PT = 'A gente cuida de tudo do começo ao fim, para você só relaxar e aproveitar a casa limpa.';
 
 function pickWithinWordLimit(candidates: string[], maxWords = 60): string {
   for (const candidate of candidates) {

@@ -694,7 +694,7 @@ function buildProhibitedCopyRules(
     'PROIBIDO prometer retornar gratuitamente / sem cobrar em até 24 horas (ex.: "within 24 hours, I\'ll come back to fix it at no extra charge", "voltamos para corrigir sem custo") e PROIBIDO inventar garantias, re-limpezas gratuitas, concessões ou compromissos fora de FATOS DA EMPRESA.',
     'PROIBIDO escrever "biweekly" — sempre escreva "every other week".',
     'Sempre use primeira pessoa ("I", "my"), NUNCA escreva "We have openings".',
-    'PROIBIDO prometer que a Dany limpa pessoalmente ("I clean your home myself", "I clean every home myself", "personally clean"). Se falar de quem limpa, escreva "my team, trained by me".',
+    'PROIBIDO prometer que a Dany limpa pessoalmente ("I clean your home myself", "I clean every home myself", "personally clean"). PROIBIDO "trained by me", "brings all supplies and equipment" e número de casas limpas (Wagner, 18/12).',
     'PROIBIDO prometer a mesma pessoa ou mesma equipe em toda visita ("same person every visit", "same cleaner", "same team"). Fale do mesmo padrão em toda limpeza ("the same standard every cleaning").',
     'PROIBIDO oferecer chamada de vídeo (video call / FaceTime / Zoom).',
     'NÃO repita frases de efeito nem o mesmo argumento de valor já usado em mensagens anteriores do mesmo lead.',
@@ -716,7 +716,7 @@ function buildValueArgumentsInstruction(
     'ARGUMENTOS DE VALOR PERMITIDOS (escolha EXATAMENTE UM por mensagem, que seja diferente dos já usados no histórico acima):',
     '1) O que a limpeza regular inclui (ex.: dusting, floors, bathrooms, and kitchen surfaces, em texto corrido).',
     cityOption,
-    '3) Levamos todos os produtos e equipamentos (ex.: we bring all the supplies and equipment).',
+    '3) A gente cuida de tudo do começo ao fim (frase aprovada pelo Wagner: "We take care of everything from start to finish, so you can just relax and enjoy your clean home.").',
     'PROIBIDO citar número de limpezas, casas, clientes ou avaliações (ex.: "over 2,000 cleanings"): não é dado confirmado.',
   ].join('\n');
 }

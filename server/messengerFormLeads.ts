@@ -26,7 +26,7 @@ export interface MessengerLikeThread {
 
 /** Perguntas conhecidas do formulário (servem para cortar o texto quando vem numa linha só). */
 const KNOWN_LABELS =
-  /(full\s*name|first\s*name|last\s*name|phone(?:\s*number)?|mobile(?:\s*number)?|e-?mail(?:\s*address)?|post(?:al)?\s*code|zip(?:\s*code)?|city|street(?:\s*address)?|address|when would you like[^:?]{0,60}|how often[^:?]{0,60}|how many[^:?]{0,40}|what type[^:?]{0,60}|what kind[^:?]{0,60}|which service[^:?]{0,60}|do you have[^:?]{0,60}|anything else[^:?]{0,60})\s*\??\s*:/gi;
+  /(full\s*name|first\s*name|last\s*name|phone(?:\s*number)?|mobile(?:\s*number)?|e-?mail(?:\s*address)?|post(?:al)?\s*code|zip(?:\s*code)?|city|street(?:\s*address)?|address|when would you like[^:?]{0,60}|how often[^:?]{0,60}|how many[^:?]{0,40}|number of[^:?]{0,40}|(?:home|house)\s*size|size of[^:?]{0,40}|what(?:'s| is) the size[^:?]{0,40}|bedrooms?(?:\s*(?:and|&|\/)\s*bathrooms?)?|bathrooms?|what type[^:?]{0,60}|what kind[^:?]{0,60}|which service[^:?]{0,60}|do you have[^:?]{0,60}|anything else[^:?]{0,60})\s*\??\s*:/gi;
 
 /** O texto parece o formulário do anúncio (pelo menos 3 perguntas conhecidas e um contato ou o tamanho da casa). */
 export function looksLikeMessengerForm(text: string): boolean {
@@ -68,6 +68,29 @@ export function extractUsPhone(text: string): string {
   return `+1${digits}`;
 }
 
+const WORD_NUMBERS: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', five: '5', six: '6' };
+
+function countBefore(text: string, noun: RegExp): string {
+  const re = new RegExp(`\\b(\\d{1,2}(?:[.,]5)?|one|two|three|four|five|six)\\s*\\+?\\s*(?:-\\s*)?(?:${noun.source})`, 'i');
+  const m = text.match(re);
+  if (!m) return '';
+  const v = m[1].toLowerCase();
+  return WORD_NUMBERS[v] || v.replace(',', '.');
+}
+
+/** Quartos/banheiros que vieram no texto e não em "How many bedrooms?: N". */
+export function houseSizeFromText(text: string, answers: FacebookLeadAnswer[]): FacebookLeadAnswer[] {
+  const t = text || '';
+  const out: FacebookLeadAnswer[] = [];
+  const beds = countBefore(t, /bed(?:room)?s?\b|br\b|quartos?\b/);
+  const baths = countBefore(t, /bath(?:room)?s?\b|ba\b|banheiros?\b/);
+  const hasBeds = answers.some((a) => /bedroom|quarto/i.test(a.question) && /^\s*\d/.test(a.answer));
+  const hasBaths = answers.some((a) => /bathroom|banheiro/i.test(a.question) && /^\s*\d/.test(a.answer));
+  if (beds && !hasBeds) out.push({ key: 'how_many_bedrooms', question: 'How many bedrooms?', answer: beds });
+  if (baths && !hasBaths) out.push({ key: 'how_many_bathrooms', question: 'How many bathrooms?', answer: baths });
+  return out;
+}
+
 /**
  * Conversas do Messenger com o formulário do anúncio e telefone -> leads.
  * id = "fbm-<psid>" (o mesmo lead nunca ganha duas 1ª mensagens).
@@ -92,6 +115,8 @@ export function messengerFormLeads(threads: MessengerLikeThread[], nowMs: number
     const zip = (answerFor(pairs, /post|zip/i).match(/\b\d{5}\b/) || [])[0] || '';
     const name = (answerFor(pairs, /full\s*name/i) || t.name || '').slice(0, 80);
     const answers = pairs.filter((p) => !/full\s*name|phone|mobile|e-?mail|post|zip/i.test(p.question));
+    // Caso Daniel/Bryant (18/12): tamanho escrito de outro jeito ("4 bedrooms / 1.5 baths").
+    for (const extra of houseSizeFromText(form.text, answers)) answers.push(extra);
     out.push({
       id: `fbm-${t.psid}`,
       createdAt: new Date(at).toISOString(),

@@ -69,7 +69,12 @@ function parseRoomCount(raw: string): number | null {
   }
 
   const numMatch = trimmed.match(/\d+/);
-  if (!numMatch) return null;
+  if (!numMatch) {
+    // "One", "Two"... (formulário com resposta por extenso).
+    const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, um: 1, uma: 1, dois: 2, duas: 2, 'três': 3, tres: 3, quatro: 4, cinco: 5 };
+    const w = trimmed.toLowerCase().match(/[a-zçê]+/);
+    return w && words[w[0]] ? words[w[0]] : null;
+  }
   const val = parseInt(numMatch[0], 10);
   if (!Number.isFinite(val) || val <= 0) return null;
   return val;
